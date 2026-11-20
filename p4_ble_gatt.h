@@ -53,6 +53,8 @@ static BLEServer *p4bleServer = nullptr;
 static BLECharacteristic *p4bleReqChar = nullptr;
 static BLECharacteristic *p4bleRspChar = nullptr;
 static volatile bool p4bleClientConnected = false;
+static volatile bool p4bleNeedRestartAdv = false;  // deferred adv restart after disconnect
+static volatile int p4bleAdvRetryLeft = 3;
 static uint16_t p4bleConnId = 0xFFFF;   // peer connection id for MTU lookup
 static char p4bleDeviceName[32] = "P4-CAN";
 static char p4bleLastError[64] = "";
@@ -415,12 +417,23 @@ struct P4BleCmd {
 static void p4bleWorkerTask(void *arg) {
   P4BleCmd cmd;
   for (;;) {
-    if (xQueueReceive(p4bleCmdQueue, &cmd, portMAX_DELAY) == pdTRUE) {
+    if (xQueueReceive(p4bleCmdQueue, &cmd, pdMS_TO_TICKS(2000)) == pdTRUE) {
       String line(cmd.text);
       line.trim();
       if (line.length() == 0) continue;
       String resp = p4bleHandleCommand(line);
       p4bleSendResponse(resp);
+    } else if (p4bleNeedRestartAdv && !p4bleClientConnected) {
+      // Restart advertising from a normal task, NOT from the BT callback:
+      // calling adv->start() inside onDisconnect is silently dropped by the
+      // stack, which left the device un-scannable after the first disconnect.
+      BLEAdvertising *adv = BLEDevice::getAdvertising();
+      if (adv != nullptr) adv->start();
+      // Retry a few times; the first attempt can race the stack teardown.
+      if (--p4bleAdvRetryLeft <= 0) {
+        p4bleNeedRestartAdv = false;
+        p4bleAdvRetryLeft = 3;
+      }
     }
   }
 }
@@ -451,7 +464,11 @@ class P4BleServerCallbacks : public BLEServerCallbacks {
     p4bleClientConnected = false;
     p4bleConnId = 0xFFFF;
     Serial.println("[P4BLE] client disconnected");
-    if (srv != nullptr) srv->startAdvertising();
+    // Do NOT start advertising here: the stack drops it when called from the
+    // BT callback, leaving the device un-scannable until reboot. Hand it to the
+    // worker task instead.
+    p4bleNeedRestartAdv = true;
+    p4bleAdvRetryLeft = 3;
   }
 };
 
