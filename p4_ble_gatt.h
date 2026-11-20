@@ -532,9 +532,13 @@ static bool p4bleGattStart(const char *name) {
 
   BLEAdvertising *adv = BLEDevice::getAdvertising();
   if (adv != nullptr) {
+    // 128-bit service UUID 占 18 字节，advertising 包放不下 17 字节的设备名，
+    // 库会自动把名字移到 scan response；必须启用 scan response，
+    // 否则手机只能看到被截断/缺失的名称，看起来像"搜不到模块"。
     adv->addServiceUUID(P4BLE_SERVICE_UUID);
     adv->setScanResponse(true);
     adv->setMinPreferred(0x06);
+    adv->setMinPreferred(0x12);
     adv->start();
   }
   Serial.printf("[P4BLE] GATT server started as \"%s\"\n", p4bleDeviceName);
