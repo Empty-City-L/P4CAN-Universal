@@ -55,7 +55,12 @@ static BLECharacteristic *p4bleRspChar = nullptr;
 static volatile bool p4bleClientConnected = false;
 static volatile bool p4bleNeedRestartAdv = false;  // deferred adv restart after disconnect
 static volatile int p4bleAdvRetryLeft = 3;
+static volatile uint32_t p4bleLastActivityMs = 0;  // last GATT activity on this link
 static uint16_t p4bleConnId = 0xFFFF;   // peer connection id for MTU lookup
+// A client that connects then dies (e.g. the mini program fails during notify
+// subscription) leaves the single connection slot occupied forever, so the
+// device stops advertising and becomes invisible. Drop such idle links.
+#define P4BLE_IDLE_DISCONNECT_MS 45000
 static char p4bleDeviceName[32] = "P4-CAN";
 static char p4bleLastError[64] = "";
 
@@ -423,6 +428,15 @@ static void p4bleWorkerTask(void *arg) {
       if (line.length() == 0) continue;
       String resp = p4bleHandleCommand(line);
       p4bleSendResponse(resp);
+    } else if (p4bleClientConnected &&
+               (millis() - p4bleLastActivityMs) > P4BLE_IDLE_DISCONNECT_MS) {
+      // Stale client hogging the only connection slot: drop it so advertising
+      // can resume. Without this the device stays invisible until a reboot.
+      if (p4bleServer != nullptr && p4bleConnId != 0xFFFF) {
+        p4bleServer->disconnect(p4bleConnId);
+        Serial.println("[P4BLE] idle client disconnected");
+      }
+      p4bleLastActivityMs = millis();
     } else if (p4bleNeedRestartAdv && !p4bleClientConnected) {
       // Restart advertising from a normal task, NOT from the BT callback:
       // calling adv->start() inside onDisconnect is silently dropped by the
@@ -453,6 +467,7 @@ class P4BleServerCallbacks : public BLEServerCallbacks {
   void onConnect(BLEServer *srv) override {
     p4bleClientConnected = true;
     p4bleConnId = (srv != nullptr) ? srv->getConnId() : 0xFFFF;
+    p4bleLastActivityMs = millis();
     // Clear any stale response value so a new client's first notify/read does
     // not see the previous session's leftover payload.
     if (p4bleRspChar != nullptr) {
@@ -475,6 +490,7 @@ class P4BleServerCallbacks : public BLEServerCallbacks {
 class P4BleReqCallbacks : public BLECharacteristicCallbacks {
   void onWrite(BLECharacteristic *chr) override {
     // Runs on the NimBLE host task: only copy + enqueue, never block here.
+    p4bleLastActivityMs = millis();
     String raw = chr->getValue();
     if (raw.length() == 0) return;
     P4BleCmd cmd;
