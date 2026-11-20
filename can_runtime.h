@@ -799,10 +799,19 @@ static void canTaskTwai(void* arg) {
           if (f.data_length_code >= 3) parkRxObserveApbStatus(f.data, f.data_length_code);
           break;
         // Model YL/public-DBC reference: UI_driverAssistMapData road context.
-        case 0x238:
+        case 0x238: {
           if (f.data_length_code >= 5) handleRoadContext238(f.data, f.data_length_code);
-          countryOverrideObserve238CanB(f, countryRxEpoch);
+          // Compose: patch the autopark bits first, let the country override
+          // layer add its own changes on top, and transmit at most once.
+          twai_message_t composed238 = f;
+          const bool parkPatched238 = parkSummonPatch238(composed238);
+          const uint32_t countryTxBefore = countryOverrideTxOk + countryOverrideTxFail;
+          countryOverrideObserve238CanB(composed238, countryRxEpoch);
+          const uint32_t countryTxAfter = countryOverrideTxOk + countryOverrideTxFail;
+          if (parkPatched238 && countryTxAfter == countryTxBefore)
+            (void)parkSummonTransmit238(composed238);
           break;
+        }
         case 0x7FF:
           countryOverrideObserve7ffCanB(f, countryRxEpoch);
           break;
@@ -822,6 +831,9 @@ static void canTaskTwai(void* arg) {
               r79LabObserve3fdMux1(f.data, f.data_length_code);
               const bool ulcCloneClaimed = !mux1StockClaimed && injectUlcSnooze3fdMux1(f);
               visionControlObserveStock(f, countryRxEpoch, mux1StockClaimed || ulcCloneClaimed, stockRxMs);
+              // Autopark / summon UI bits ride the same mux1 echo; skip when a
+              // previous stage already replaced this stock frame.
+              parkSummonObserve3fdMux1(f, mux1StockClaimed || ulcCloneClaimed);
             } else if (mux == 0) injectTLSSC(f);
 
           }
@@ -865,6 +877,7 @@ static void canTaskTwai(void* arg) {
                                      CAN_TASK_STAGE_SERVICE,
                                      (uint32_t)millis());
     r79ServiceCheckpoint();
+    parkSummonTxTick();   // 0x3DC summon goal, keepalive-gated
     p4PublishVehicleDiagnosticContext((uint32_t)millis());
     driverWindowLabServiceTick();
     preheatRuntimeTick();

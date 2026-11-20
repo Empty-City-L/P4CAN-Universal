@@ -97,6 +97,7 @@
 #include "continuous_ap_runtime.h"
 #include "preheat_runtime.h"
 #include "park_summon_rx.h"
+#include "park_summon_tx.h"
 #include "web_api.h"
 #include "can_runtime.h"
 #include "can_usb_logger_task.h"

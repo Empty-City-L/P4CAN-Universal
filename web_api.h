@@ -3937,6 +3937,270 @@ static void httpCanGpioFailure(int status, const char *error) {
   jw.finish();
   server.send(status, "application/json", json);
 }
+// ---------------------------------------------------------------------------
+// PARK / summon CONTROL (write path). See park_summon_tx.h for the gates.
+// ---------------------------------------------------------------------------
+static bool parkSummonParseDegrees(const char *name, int32_t minE6, int32_t maxE6,
+                                   int32_t &outE6) {
+  if (!server.hasArg(name)) return false;
+  const String raw = server.arg(name);
+  if (raw.length() == 0) return false;
+  const double deg = raw.toDouble();
+  if (deg != deg) return false;                       // NaN
+  const double scaled = deg * 1000000.0;
+  if (scaled < (double)minE6 || scaled > (double)maxE6) return false;
+  outE6 = (int32_t)llround(scaled);
+  return true;
+}
+
+static String parkSummonStatusJson() {
+  ParkSummonCfg cfg;
+  ParkSummonStats st;
+  parkSummonSnapshot(cfg, st);
+  ParkRxSnapshot rx;
+  portENTER_CRITICAL(&parkRxMux);
+  rx = parkRxSnap;
+  portEXIT_CRITICAL(&parkRxMux);
+  const uint32_t now = (uint32_t)millis();
+  const uint8_t gate = parkSummonEvaluateGate(cfg, now);
+  const uint32_t armedAgeMs = st.armed ? (uint32_t)(now - st.armedMs) : 0u;
+
+  String json;
+  json.reserve(760);
+  JsonWriterArduino jw(json);
+  jw.boolean("ok", true);
+  jw.boolean("enabled", cfg.enabled);
+  jw.boolean("autopark", cfg.autopark);
+  jw.boolean("parallelPark", cfg.parallelPark);
+  jw.boolean("perpendicularPark", cfg.perpendicularPark);
+  jw.boolean("factorySummon", cfg.factorySummon);
+  jw.boolean("hardCoreSummon", cfg.hardCoreSummon);
+  jw.boolean("goalActive", cfg.goalActive);
+  jw.boolean("armed", st.armed);
+  jw.u32("armedAgeMs", armedAgeMs);
+  jw.u32("deadlineMs", cfg.deadlineMs);
+  jw.u32("rateHz", cfg.rateHz);
+  jw.fixed("goalLat", cfg.latE6, 6u);
+  jw.fixed("goalLon", cfg.lonE6, 6u);
+  jw.fixed("goalOrientation", (int32_t)cfg.orientDeciDeg, 1u);
+  jw.string("gate", parkSummonGateName(gate));
+  jw.u32("gateCode", gate);
+  const uint8_t armGate = parkSummonArmGate(now);
+  jw.string("armGate", parkSummonGateName(armGate));
+  jw.u32("armGateCode", armGate);
+  jw.boolean("canChassis", activeCanBIsChassis());
+  jw.boolean("gearParkConfirmed", summonConfirmedGearLatch.state == SUMMON_CONFIRMED_GEAR_PARK);
+  jw.boolean("speedValid", nagCtx.vehicleSpeedValid);
+  jw.u32("speedRaw", nagCtx.vehicleSpeedRaw);
+  jw.boolean("apActive", gateAPActive);
+  jw.boolean("summonPanic", rx.diSummonPanic);
+  jw.u32("parkStatus", rx.pscParkStatus);
+  jw.u32("parkInstruction", rx.pscParkInstruction);
+  jw.u32("epblSummonState", rx.epblSummonState);
+  jw.u32("goalTxOk", st.goalTxOk);
+  jw.u32("goalTxFail", st.goalTxFail);
+  jw.u32("goalBlocked", st.goalBlocked);
+  jw.u32("muxOk", st.muxOk);
+  jw.u32("muxFail", st.muxFail);
+  jw.u32("muxSkipped", st.muxSkipped);
+  jw.u32("gateStops", st.gateStops);
+  jw.u32("lastGoalAgeMs", st.lastGoalMs ? (uint32_t)(now - st.lastGoalMs) : 999999UL);
+  jw.finish();
+  return json;
+}
+
+static void httpParkControl() {
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(200, "application/json", parkSummonStatusJson());
+}
+
+static void httpParkControlUpdate() {
+  ParkSummonCfg cfg;
+  ParkSummonStats st;
+  parkSummonSnapshot(cfg, st);
+  bool v = false;
+  if (server.hasArg("enabled")) {
+    if (!httpBoolArg("enabled", v)) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid enabled\"}");
+      return;
+    }
+    cfg.enabled = v;
+  }
+  if (server.hasArg("autopark")) {
+    if (!httpBoolArg("autopark", v)) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid autopark\"}");
+      return;
+    }
+    cfg.autopark = v;
+  }
+  if (server.hasArg("parallel")) {
+    if (!httpBoolArg("parallel", v)) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid parallel\"}");
+      return;
+    }
+    cfg.parallelPark = v;
+  }
+  if (server.hasArg("perpendicular")) {
+    if (!httpBoolArg("perpendicular", v)) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid perpendicular\"}");
+      return;
+    }
+    cfg.perpendicularPark = v;
+  }
+  if (server.hasArg("factorySummon")) {
+    if (!httpBoolArg("factorySummon", v)) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid factorySummon\"}");
+      return;
+    }
+    cfg.factorySummon = v;
+  }
+  if (server.hasArg("hardCoreSummon")) {
+    if (!httpBoolArg("hardCoreSummon", v)) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid hardCoreSummon\"}");
+      return;
+    }
+    cfg.hardCoreSummon = v;
+  }
+  const bool prevGoalActive = cfg.goalActive;
+  if (server.hasArg("goalActive")) {
+    if (!httpBoolArg("goalActive", v)) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid goalActive\"}");
+      return;
+    }
+    cfg.goalActive = v;
+  }
+  // Switching the goal on from this endpoint must satisfy the same arm-time
+  // preconditions as /api/park/summon?action=start.
+  if (!prevGoalActive && cfg.goalActive) {
+    const uint8_t startGate = parkSummonArmGate((uint32_t)millis());
+    if (startGate != P4PS_GATE_OK) {
+      String err = "{\"ok\":false,\"error\":\"precondition failed\",\"gate\":\"";
+      err += parkSummonGateName(startGate);
+      err += "\",\"gateCode\":";
+      err += String((unsigned)startGate);
+      err += "}";
+      server.send(409, "application/json", err);
+      return;
+    }
+  }
+  if (server.hasArg("rateHz")) {
+    const long hz = server.arg("rateHz").toInt();
+    if (hz < (long)P4PS_RATE_MIN_HZ || hz > (long)P4PS_RATE_MAX_HZ) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"rateHz must be 1..20\"}");
+      return;
+    }
+    cfg.rateHz = (uint8_t)hz;
+  }
+  if (server.hasArg("deadlineMs")) {
+    const long dl = server.arg("deadlineMs").toInt();
+    if (dl < (long)P4PS_DEADLINE_MIN_MS || dl > (long)P4PS_DEADLINE_MAX_MS) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"deadlineMs must be 500..10000\"}");
+      return;
+    }
+    cfg.deadlineMs = (uint16_t)dl;
+  }
+  int32_t e6 = 0;
+  if (server.hasArg("lat")) {
+    if (!parkSummonParseDegrees("lat", -P4PS_LAT_LIMIT_E6, P4PS_LAT_LIMIT_E6, e6)) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid lat\"}");
+      return;
+    }
+    cfg.latE6 = e6;
+  }
+  if (server.hasArg("lon")) {
+    if (!parkSummonParseDegrees("lon", -P4PS_LON_LIMIT_E6, P4PS_LON_LIMIT_E6, e6)) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid lon\"}");
+      return;
+    }
+    cfg.lonE6 = e6;
+  }
+  if (server.hasArg("orient")) {
+    const double deg = server.arg("orient").toDouble();
+    if (deg != deg || deg < -3600.0 || deg > 3600.0) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid orient\"}");
+      return;
+    }
+    cfg.orientDeciDeg = parkSummonOrientSanitizePure((int32_t)llround(deg * 10.0));
+  }
+
+  const bool saved = parkSummonApplyConfig(cfg);
+  if (cfg.enabled && cfg.goalActive) parkSummonArmNow();
+  String json = parkSummonStatusJson();
+  if (!saved) {
+    // Report the applied-but-unsaved state instead of pretending success.
+    json.remove(json.length() - 1);
+    json += ",\"saved\":false}";
+  }
+  server.send(200, "application/json", json);
+}
+
+static void httpParkSummonAction() {
+  const String action = server.hasArg("action") ? server.arg("action") : String();
+  ParkSummonCfg cfg;
+  ParkSummonStats st;
+  parkSummonSnapshot(cfg, st);
+
+  if (action == "stop") {
+    parkSummonStopGoal();
+    server.send(200, "application/json", parkSummonStatusJson());
+    return;
+  }
+  if (action != "start" && action != "arm" && action != "keepalive") {
+    server.send(400, "application/json", "{\"ok\":false,\"error\":\"action must be start|arm|keepalive|stop\"}");
+    return;
+  }
+  if (!cfg.enabled) {
+    server.send(409, "application/json", "{\"ok\":false,\"error\":\"master arm disabled\"}");
+    return;
+  }
+  // Arm-time preconditions: parked, stationary, AP off, no panic, park idle.
+  // Checked once per start so the goal cannot be armed from a moving car.
+  const uint8_t armGate = parkSummonArmGate((uint32_t)millis());
+  if (armGate != P4PS_GATE_OK) {
+    String err = "{\"ok\":false,\"error\":\"precondition failed\",\"gate\":\"";
+    err += parkSummonGateName(armGate);
+    err += "\",\"gateCode\":";
+    err += String((unsigned)armGate);
+    err += "}";
+    server.send(409, "application/json", err);
+    return;
+  }
+
+  int32_t e6 = 0;
+  if (server.hasArg("lat")) {
+    if (!parkSummonParseDegrees("lat", -P4PS_LAT_LIMIT_E6, P4PS_LAT_LIMIT_E6, e6)) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid lat\"}");
+      return;
+    }
+    cfg.latE6 = e6;
+  }
+  if (server.hasArg("lon")) {
+    if (!parkSummonParseDegrees("lon", -P4PS_LON_LIMIT_E6, P4PS_LON_LIMIT_E6, e6)) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid lon\"}");
+      return;
+    }
+    cfg.lonE6 = e6;
+  }
+  if (server.hasArg("orient")) {
+    const double deg = server.arg("orient").toDouble();
+    if (deg != deg || deg < -3600.0 || deg > 3600.0) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid orient\"}");
+      return;
+    }
+    cfg.orientDeciDeg = parkSummonOrientSanitizePure((int32_t)llround(deg * 10.0));
+  }
+
+  if (action != "keepalive") cfg.goalActive = true;
+  const bool saved = parkSummonApplyConfig(cfg);
+  parkSummonArmNow();
+  String json = parkSummonStatusJson();
+  if (!saved) {
+    json.remove(json.length() - 1);
+    json += ",\"saved\":false}";
+  }
+  server.send(200, "application/json", json);
+}
+
 static void httpParkRxStats() {
   ParkRxSnapshot snap;
   portENTER_CRITICAL(&parkRxMux);
@@ -6736,6 +7000,10 @@ static void webTask(void *arg) {
     server.on("/api/drivermonitor/log.csv", HTTP_GET, httpDriverMonitorCsv);
     server.on("/api/pedalmap/stats", HTTP_GET, httpPedalMapStats);
     server.on("/api/pedalmap/set", HTTP_POST, httpPedalMapSet);
+    server.on("/api/park/stats", HTTP_GET, httpParkRxStats);
+    server.on("/api/park/control", HTTP_GET, httpParkControl);
+    server.on("/api/park/control", HTTP_POST, httpParkControlUpdate);
+    server.on("/api/park/summon", HTTP_POST, httpParkSummonAction);
     server.on("/api/system/stats", HTTP_GET, httpSystemStats);
     server.on("/api/system/boot-capture.csv", HTTP_GET, httpBootCaptureCsv);
     server.on("/api/system/can-errors.json", HTTP_GET, httpCanErrorsJson);
