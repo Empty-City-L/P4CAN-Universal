@@ -379,11 +379,11 @@ static void p4bleSendResponse(const String &msg) {
   // The BLE stack truncates notify payloads to (MTU-3) bytes instead of
   // splitting them, so a long JSON response would silently lose data. Chunk it
   // ourselves and let the client reassemble until the trailing newline.
-  size_t chunk = 20;  // safe floor for the default MTU 23
-  if (p4bleServer != nullptr && p4bleConnId != 0xFFFF) {
-    uint16_t mtu = p4bleServer->getPeerMTU(p4bleConnId);
-    if (mtu > 3) chunk = (size_t)(mtu - 3);
-  }
+  // NOTE: fragment size is fixed at 20 bytes on purpose. Querying the peer MTU
+  // on ESP-Hosted (C6 radio) is unreliable and asking for a large MTU can crash
+  // the BLE stack, taking the Wi-Fi AP down with it. 20 bytes is always safe and
+  // the paging layer keeps large responses correct.
+  const size_t chunk = 20;
   for (size_t i = 0; i < out.length(); i += chunk) {
     size_t len = out.length() - i;
     if (len > chunk) len = chunk;
@@ -491,8 +491,9 @@ static bool p4bleGattStart(const char *name) {
   }
   p4bleEnsureWorker();
 
-  // Raise the preferred MTU so long JSON responses need fewer fragments.
-  BLEDevice::setMTU(517);
+  // Do NOT call BLEDevice::setMTU() here: on ESP-Hosted (C6) the negotiation can
+  // take down the BLE stack and the Wi-Fi AP together. Default MTU is enough
+  // because responses are chunked at 20 bytes and paged above 400 inclusive.
   if (!BLEDevice::getInitialized()) {
     // Never init BLE here: on ESP32-P4 the C6 radio is shared with the Wi-Fi AP
     // via ESP-Hosted, and initializing from this path while the AP is live can
