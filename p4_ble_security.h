@@ -67,7 +67,16 @@ static int p4BleSecurityObserve(ble_gap_event *event, void *arg) {
   if (p4BleSecurityActive) {
     if (event->type == BLE_GAP_EVENT_CONNECT && event->connect.status == 0 &&
         p4BleSecurityHandle == BLE_HS_CONN_HANDLE_NONE) {
-      p4BleSecurityHandle = event->connect.conn_handle;
+      // Only our own central connections (to S3XY buttons) are pairing
+      // targets. Without the role check, a phone connecting to OUR GATT
+      // server (slave role) gets captured here, the pending S3XY security
+      // run fires ble_gap_security_initiate() at it, the pairing params
+      // mismatch and the link dies with HCI 0x0E "security rejection".
+      ble_gap_conn_desc desc;
+      if (ble_gap_conn_find(event->connect.conn_handle, &desc) == 0 &&
+          desc.role == BLE_GAP_ROLE_MASTER) {
+        p4BleSecurityHandle = event->connect.conn_handle;
+      }
     } else if (event->type == BLE_GAP_EVENT_ENC_CHANGE &&
                event->enc_change.conn_handle == p4BleSecurityHandle) {
       if (p4BleSecurityResult.encryptionRc <= 0)
