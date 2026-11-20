@@ -5772,10 +5772,14 @@ static String homeFastSnapshotToJson() {
   NagContext nagHomeCtx;
   portENTER_CRITICAL(&nagCtxMux); nagHomeCtx = nagCtx; portEXIT_CRITICAL(&nagCtxMux);
   bool nagPauseZero;
+  bool nagEnabledHome;
+
   uint8_t nagModeHome;
   uint8_t nagStopBehaviorHome;
   portENTER_CRITICAL(&nagCfgMux);
   nagPauseZero = nagCfg.pauseAtZeroSpeed;
+  nagEnabledHome = nagCfg.enabled;
+
   nagModeHome = nagCfg.mode;
   nagStopBehaviorHome = nagModeHStopBehaviorValidPure(nagCfg.modeHStopBehavior)
       ? nagCfg.modeHStopBehavior : nagModeHDefaultStopBehaviorPure();
@@ -5822,6 +5826,8 @@ static String homeFastSnapshotToJson() {
   String j; j.reserve(820);
   JsonWriterArduino jw(j);
   jw.beginObject("nag");
+  jw.boolean("nagEnabled", nagEnabledHome);
+
   jw.fixed("torque", (int32_t)nagRealTorqueCenti, 2u);
   jw.u32("handsOnState", nagHomeCtx.handsOnState);
   jw.boolean("stoppedGate", nagStoppedGate);
@@ -5845,6 +5851,8 @@ static String homeFastSnapshotToJson() {
   jw.boolean("canReinitializing", canReinitializing);
   jw.endObject();
   jw.beginObject("summon");
+  jw.boolean("tlssc", tlsscEnabled);
+
   jw.i32("canState", twaiHomeOk ? (int32_t)twaiHome.state : -1);
   jw.string("canStateName", twaiHomeOk ? twaiStateName(twaiHome.state) : "UNAVAILABLE");
   jw.endObject();
@@ -5857,6 +5865,14 @@ static String homeFastSnapshotToJson() {
   jw.boolean("twaiTrafficOnline", traffic.twaiOnline);
   jw.u32("twaiTrafficAgeMs", traffic.twaiAgeMs);
   jw.endObject();
+  jw.beginObject("s3xy");
+
+  jw.boolean("bluetoothEnabled", s3xyBluetoothEnabled);
+
+  jw.u32("connectedCount", s3xyConnectedCount());
+
+  jw.u32("pairedCount", s3xyRegisteredCount());
+
   jw.beginObject("r79");
   jw.string("txState", r79RuntimeStateName(r79RuntimeLocal.state));
   jw.u32("apWaitRemainingMs", r79RuntimeLocal.apGate.remainingMs);
