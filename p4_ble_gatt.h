@@ -54,7 +54,7 @@ static BLECharacteristic *p4bleReqChar = nullptr;
 static BLECharacteristic *p4bleRspChar = nullptr;
 static volatile bool p4bleClientConnected = false;
 static volatile bool p4bleNeedRestartAdv = false;  // deferred adv restart after disconnect
-static volatile int p4bleAdvRetryLeft = 3;
+static volatile int p4bleAdvRetryLeft = 30;  // long window: stack teardown can outlast a few retries
 static volatile uint32_t p4bleLastActivityMs = 0;  // last GATT activity on this link
 static uint16_t p4bleConnId = 0xFFFF;   // peer connection id for MTU lookup
 // Cross-onWrite line buffer: clients write commands in 20-byte fragments.
@@ -620,7 +620,7 @@ static void p4bleWorkerTask(void *arg) {
       // Retry a few times; the first attempt can race the stack teardown.
       if (--p4bleAdvRetryLeft <= 0) {
         p4bleNeedRestartAdv = false;
-        p4bleAdvRetryLeft = 3;
+        p4bleAdvRetryLeft = 30;
       }
     }
   }
