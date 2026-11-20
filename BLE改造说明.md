@@ -1,4 +1,4 @@
-# P4CAN BLE 控制通道改造说明（v3.35.3）
+# P4CAN BLE 控制通道改造说明（v3.35.4）
 
 > 状态：**已实机烧录验证通过**（2026-11-20，ESP32-P4 rev v3.2，COM31）
 > 当前固件：**中文版**（`firmware/P4CAN-BLE-v3.35.3.zh-CN.OTA.REV3.bin`）
@@ -178,7 +178,57 @@ $ESPTOOL = "$env:LOCALAPPDATA\Arduino15\packages\esp32\tools\esptool_py\5.3.1\es
 - [ ] 小程序 BLE 端对接（下一步）
 - [ ] S3XY 主机与 BLE 从机同时活跃的长时间压测
 
-## 小程序侧对接（下一步）
+## 泊车 / 召唤控制通道（v3.35.4 新增）
+
+只读监控在 `park_summon_rx.h`，**下发侧**在 `park_summon_tx.h`。
+
+| 报文 | 位 | 用途 |
+|---|---|---|
+| `0x3DC UI_summonGoal` | lat 0\|28 有符号、lon 28\|29 有符号、orientation 57\|7（LSB 2.8125°） | 召唤目标点，1–20 Hz 周期发送 |
+| `0x425 APP_factorySummonGoal` | 同上 + speed 57\|7（mph） | 工厂召唤路径 |
+| `0x3FD UI_autopilotControl` mux1 | 39 / 47 / 51 | 工厂召唤 / Hardcore Summon / Tesla Autopark |
+| `0x3FD` mux0 | 46 / 47 / 48 | FSD 使能 / hasFSD / autosteer 激活 |
+| `0x238 UI_driverAssistMapData` | 30 / 31 | 侧方 / 垂直泊车；计数器 + 附加校验重算 |
+| `0x64E UDS_parkRequest` | 原始 8 字节 | 一次性发送，字节由操作者提供 |
+
+安全设计（全 fail-closed）：
+
+- **启动前置**：驻车挡已确认、车速有效且为 0、AP 未激活、无召唤急停、泊车序列空闲、底盘总线就绪；
+- **下发期停止**：总闸关闭、AP 激活、召唤急停、CAN 维护、保活超时（默认 2.5 s）、会话上限、PANIC 闭锁；
+- **绝不自动续期**：重启后 `goalActive` 恒为 false；
+- **总线掩码**：只用 `CAN_TX_FRESH_VH`（CH 新鲜），否则驻车时 Party 休眠会让召唤永远发不出去。
+
+接口：`GET /api/park/control`、`POST /api/park/control`、`POST /api/park/summon`、`POST /api/park/uds`，
+BLE 路由同名。网页面板 `panelPark`，小程序「设置 → 系统 → 泊车 / 召唤」。
+
+## 版本与时间戳（v3.35.4 新增）
+
+- `FW_VERSION` 每次发版递增；
+- `buildTime` = 编译器 `__DATE__ " " __TIME__`；
+- `sourceEditTime` = 编译前由 `tools/stamp_build.py` 扫描源码最新修改时间写入 `build_stamp.h`；
+- 三者通过 `/api/system/stats`、`/api/profile/status` 暴露，网页面板「关于」与小程序「关于」均显示。
+
+发版流程：
+
+```powershell
+python tools/stamp_build.py
+python tools/build_dashboard.py --source zh-CN/dashboard_source.zh-CN.html --header index_html.h
+arduino-cli compile --fqbn <FQBN> --library "<core>\BLE" --output-dir build_out\firmware .
+```
+
+## 无线电自愈（v3.35.4 新增）
+
+C6 偶发在启动握手时不应答（`rpc_core: Response not received for [0x15e]`），旧固件只初始化一次，
+失败后 AP 与 BLE 永久缺失。现由 `wifiRec` 看门狗处理：
+
+1. 启动 9 s 后若 AP 未就绪 → 重试 `softAP`（3 轮 × 3 s）；
+2. 仍失败 → 有界重启（最多 2 次，预算存 NVS `wifiRec/rb`，AP 就绪即清零）；
+3. 预算用尽 → 放弃并保留 CAN 运行，绝不因无线电故障拖垮整车功能。
+
+`/api/wifi/status` 暴露 `recoveryStage/Attempts/Reboots/Note` 与 `hostedInitialized`，
+`POST /api/wifi/recover` 可手动重试。
+
+## 小程序侧对接（已完成）
 
 ```js
 wx.openBluetoothAdapter()

@@ -5,9 +5,9 @@
 // VEH-bus EPBL summon state (0x288 EPBL_internalStatus), CH-bus APB summon
 // status (0x258 APB_status) and PARTY...err VEH 0x286 DI_locStatus panic bit.
 //
-// IMPORTANT: this module is display-only. Nothing here transmits; park/summon
-// control paths are intentionally NOT implemented (vehicle motion control is
-// out of scope for an injected-signal research board).
+// IMPORTANT: this module only decodes. The transmit side lives in
+// park_summon_tx.h (0x3DC / 0x425 goals, 0x3FD m0/m1 UI bits, 0x238 autopark
+// bits, 0x64E UDS), which is gated and fail-closed by design.
 //
 // Bit layouts from the talas9 signal DB (2026.26.6.5, AllModels CH/VEH DBC),
 // marked "layout only / not yet vehicle-verified" — values are informational.

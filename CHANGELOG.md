@@ -1,3 +1,29 @@
+# P4-CAN Universal v3.35.4 (Park & Summon control, radio self-heal) — 2026-11-21
+
+- Firmware version and two timestamps are now first class: `FW_VERSION` bumped per release,
+  `buildTime` (compiler `__DATE__/__TIME__`) and `sourceEditTime` (newest source edit, stamped by
+  `tools/stamp_build.py`) are served by `/api/system/stats` and `/api/profile/status` and shown on the
+  dashboard About page and in the mini program.
+- Park / Summon control path (new `park_summon_tx.h`, companion to the read-only `park_summon_rx.h`):
+  `0x3DC UI_summonGoal` at 1-20 Hz, `0x425 APP_factorySummonGoal` with a target speed, `0x3FD` mux1
+  bits 39/47/51 (factory summon, hardcore summon, Tesla autopark), `0x3FD` mux0 bits 46/47/48
+  (FSD enable/has/autosteer) and `0x238` bits 30/31 (parallel/perpendicular autopark, counter and
+  additive checksum recomputed).
+- Fail-closed gates: arm-time preconditions (gear P, speed valid and 0, AP off, no summon panic, park
+  sequence idle), TX-time stop conditions, UI keepalive deadline, hard session cap, PANIC latch. The
+  goal stops itself; it is never re-armed from NVS.
+- `0x64E UDS_parkRequest` one-shot raw payload endpoint for field diagnostics; the firmware never
+  invents a diagnostic request, the operator supplies the eight bytes.
+- New endpoints `/api/park/control`, `/api/park/summon`, `/api/park/uds` plus BLE routes; dashboard
+  gains a Park/Summon panel with controls, monitoring and the UDS sender.
+- Radio self-heal: a `wifiRec` watchdog retries the UP/AP start when the C6 misses the boot-time
+  version RPC (`rpc_core: Response not received`), then reboots the board a bounded number of times
+  (budget in NVS, cleared once the AP answers) and finally gives up while leaving CAN running.
+  `/api/wifi/status` exposes the recovery stage/attempts/note and `/api/wifi/recover` retries on demand.
+- `tools/build_dashboard.py` now accepts `--source`/`--header` so the zh-CN dashboard can be embedded
+  directly; `index_html.h` regenerated from `zh-CN/dashboard_source.zh-CN.html`.
+- No CAN, NAG, R79, SmartShift or TLSSC behaviour changed: park/summon is additive and gated.
+
 # P4-CAN Universal v3.35.3 (BLE Control Channel) — 2026-11-20
 
 - Add a BLE peripheral (GATT server) control channel so phones / the WeChat mini-program can connect directly over Bluetooth, without joining the device Wi-Fi AP. Coexists with the existing S3XY BLE central role on the shared ESP32-C6 radio (multi-role).
