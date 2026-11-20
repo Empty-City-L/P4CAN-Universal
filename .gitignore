@@ -1,0 +1,6 @@
+build_test/
+build_variants/
+Final-Build/
+*.merged.bin
+__pycache__/
+*.pyc
