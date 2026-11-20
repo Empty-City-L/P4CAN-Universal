@@ -834,7 +834,12 @@ static void canTaskTwai(void* arg) {
               // Autopark / summon UI bits ride the same mux1 echo; skip when a
               // previous stage already replaced this stock frame.
               parkSummonObserve3fdMux1(f, mux1StockClaimed || ulcCloneClaimed);
-            } else if (mux == 0) injectTLSSC(f);
+            } else if (mux == 0) {
+              injectTLSSC(f);
+              // FSD / autosteer mux0 bits; skipped while TLSSC already echoed
+              // this stock frame (one replacement per frame).
+              parkSummonObserve3fdMux0(f, tlsscMux0EchoClaimed());
+            }
 
           }
           break;

@@ -4862,6 +4862,16 @@ static esp_err_t tlsscTransmitGuarded(const twai_message_t *out,
 #include "fsd_settings.h"
 #include "service_settings.h"
 
+// True when the TLSSC feature is going to echo the same 0x3FD mux0 stock
+// frame. Only one replacement per stock frame may reach the bus, so the FSD /
+// autosteer bit echo stands down while TLSSC owns mux0.
+static bool tlsscMux0EchoClaimed() {
+  portENTER_CRITICAL(&stateMux);
+  const bool claimed = tlsscEnabled || tlsscClearPending;
+  portEXIT_CRITICAL(&stateMux);
+  return claimed;
+}
+
 static void injectTLSSC(const twai_message_t &src) {
     const uint32_t now = (uint32_t)millis();
     const uint32_t txEpoch = canTxEpochSnapshot();

@@ -1004,8 +1004,21 @@ body.p4-2027 #preheatRaw .listkey{overflow-wrap:anywhere}
 <div class="field"><label>目标朝向（°）</label><input id="parkOrient" inputmode="decimal" step="0.1" type="number"/></div>
 <div class="field"><label>下发频率（Hz）</label><input id="parkRate" inputmode="numeric" max="20" min="1" type="number"/></div>
 <div class="field"><label>保活窗口（ms）</label><input id="parkDeadline" inputmode="numeric" max="10000" min="500" step="100" type="number"/></div>
+<div class="field"><label>工厂召唤目标速度（mph）</label><input id="parkSpeedMph" inputmode="numeric" max="100" min="0" type="number"/></div>
+<div class="field"><label>会话上限（ms，0=不限）</label><input id="parkMaxSession" inputmode="numeric" max="600000" min="0" step="30000" type="number"/></div>
 </div>
 <div class="controlgrid"><button class="btn primary" id="parkStart">开始召唤</button><button class="btn danger" id="parkStop">停止召唤</button></div>
+</section>
+<div class="nagSectionLabel">FSD / 自动驾驶使能位（0x3FD mux0）</div>
+<section class="card">
+<div class="settingToggleRow"><div><div class="listkey">UI_enableFullSelfDriving</div><div class="listdesc">mux0 bit46 · TLSSC 占用 mux0 时本项不发</div></div><label class="toggle"><input id="parkFsdEnable" type="checkbox"/><span class="track"></span></label></div>
+<div class="settingToggleRow"><div><div class="listkey">UI_hasFullSelfDriving</div><div class="listdesc">mux0 bit47</div></div><label class="toggle"><input id="parkFsdHas" type="checkbox"/><span class="track"></span></label></div>
+<div class="settingToggleRow"><div><div class="listkey">UI_autosteerActivation</div><div class="listdesc">mux0 bit48</div></div><label class="toggle"><input id="parkAutosteer" type="checkbox"/><span class="track"></span></label></div>
+</section>
+<div class="nagSectionLabel">UDS 原始帧（0x64E，一次性）</div>
+<section class="card">
+<div class="fieldgrid"><div class="field"><label>8 字节 HEX</label><input id="parkUdsData" placeholder="03 22 F1 90 00 00 00 00" type="text"/></div></div>
+<div class="controlgrid"><button class="btn danger" id="parkUdsSend">发送一次</button></div>
 </section>
 <div class="nagSectionLabel">监控</div>
 <section class="card"><div class="labValueGrid">
@@ -1013,6 +1026,9 @@ body.p4-2027 #preheatRaw .listkey{overflow-wrap:anywhere}
 <div class="labValue"><div class="labValueK">泊车指令</div><div class="labValueV" id="parkInstruction">—</div></div>
 <div class="labValue"><div class="labValueK">召唤状态</div><div class="labValueV" id="parkSummonState">—</div></div>
 <div class="labValue"><div class="labValueK">目标 TX 成功 / 失败</div><div class="labValueV" id="parkTx">0 / 0</div></div>
+<div class="labValue"><div class="labValueK">工厂召唤 0x425 TX</div><div class="labValueV" id="parkFactoryTx">0 / 0</div></div>
+<div class="labValue"><div class="labValueK">UDS 0x64E TX</div><div class="labValueV" id="parkUdsTx">0 / 0</div></div>
+<div class="labValue"><div class="labValueK">PANIC 闭锁</div><div class="labValueV" id="parkLatch">—</div></div>
 <div class="labValue"><div class="labValueK">被门控阻止</div><div class="labValueV" id="parkBlocked">0</div></div>
 <div class="labValue"><div class="labValueK">保活超时停止</div><div class="labValueV" id="parkGateStops">0</div></div>
 </div><div class="body">
@@ -1363,6 +1379,10 @@ function renderPark(s){
   if(ori&&document.activeElement!==ori)ori.value=Number(s.goalOrientation||0).toFixed(1);
   if(rate&&document.activeElement!==rate)rate.value=String(s.rateHz||10);
   if(dl&&document.activeElement!==dl)dl.value=String(s.deadlineMs||2500);
+  const sp=$('parkSpeedMph'),ms=$('parkMaxSession');
+  if(sp&&document.activeElement!==sp)sp.value=String(s.factorySpeedMph||0);
+  if(ms&&document.activeElement!==ms)ms.value=String(s.maxSessionMs||0);
+  chk('parkFsdEnable',s.fsdEnableM0);chk('parkFsdHas',s.fsdHasM0);chk('parkAutosteer',s.autosteerM0);
   set('parkGate',parkGateLabel(s.gate));
   set('parkArmGate',parkGateLabel(s.armGate));
   const ps=Number(s.parkStatus);set('parkStatus',(PARK_STATUS_NAMES[ps]||'—')+' ('+ps+')');
@@ -1377,6 +1397,9 @@ function renderPark(s){
   set('parkPanic',s.summonPanic?'触发':'—');
   set('parkArmed',s.armed?(Math.max(0,(s.deadlineMs||0)-(s.armedAgeMs||0))+' ms'):'未保活');
   set('parkMux',(s.muxOk||0)+' / '+(s.muxFail||0)+' / '+(s.muxSkipped||0));
+  set('parkFactoryTx',(s.factoryTxOk||0)+' / '+(s.factoryTxFail||0));
+  set('parkUdsTx',(s.udsTxOk||0)+' / '+(s.udsTxFail||0));
+  set('parkLatch',s.panicLatched?'已闭锁（需重新启动）':'—');
   const has=(s.enabled===true);
   ['parkAutopark','parkParallel','parkPerpendicular','parkFactorySummon','parkHardCore','parkGoalActive'].forEach(id=>{const e=$(id);if(e)e.disabled=parkBusy||!has});
   ['parkStart','parkStop'].forEach(id=>{const e=$(id);if(e)e.disabled=parkBusy});
@@ -1385,8 +1408,10 @@ async function fetchPark(prefetched=null){try{const s=prefetched||await jget('/a
 async function parkPost(qs,jsonToo=true){parkBusy=true;try{const r=await post('/api/park/control?'+qs);let s=null;try{s=await r.json()}catch(e){}return s}finally{parkBusy=false;parkSaved=null}}
 function parkToggle(id,param){const e=$(id);if(!e)return;e.onchange=async()=>{const v=e.target.checked?1:0;let s=null;try{s=await parkPost(param+'='+v)}catch(err){s=null}if(s)renderPark(s);else await fetchPark();}}
 parkToggle('parkMaster','enabled');parkToggle('parkAutopark','autopark');parkToggle('parkParallel','parallel');parkToggle('parkPerpendicular','perpendicular');parkToggle('parkFactorySummon','factorySummon');parkToggle('parkHardCore','hardCoreSummon');parkToggle('parkGoalActive','goalActive');
+parkToggle('parkFsdEnable','fsdEnable');parkToggle('parkFsdHas','fsdHas');parkToggle('parkAutosteer','autosteer');
 const parkNum=(id,param)=>$(id)?.addEventListener('change',async e=>{const raw=String(e.target.value||'').trim();if(!raw)return;const s=await parkPost(param+'='+encodeURIComponent(raw));if(s)renderPark(s);else await fetchPark()});
-parkNum('parkRate','rateHz');parkNum('parkDeadline','deadlineMs');parkNum('parkLat','lat');parkNum('parkLon','lon');parkNum('parkOrient','orient');
+parkNum('parkRate','rateHz');parkNum('parkDeadline','deadlineMs');parkNum('parkLat','lat');parkNum('parkLon','lon');parkNum('parkOrient','orient');parkNum('parkSpeedMph','speedMph');parkNum('parkMaxSession','maxSessionMs');
+$('parkUdsSend')?.addEventListener('click',async()=>{const raw=String($('parkUdsData')?.value||'').trim();if(!/^[0-9a-fA-F\s]{16,19}$/.test(raw)){alert('需要 8 字节 HEX（如 03 22 F1 90 00 00 00 00）');return}if(!confirm('确认向 PARK ECU 发送一次性 UDS 帧？'))return;try{const r=await dashboardFetch('/api/park/uds?confirm=1&data='+encodeURIComponent(raw),{method:'POST'});let s=null;try{s=await r.json()}catch(e){}if(!r.ok)alert('发送失败：'+(s?.error||r.status));else if(s)renderPark(s);}catch(e){}finally{await fetchPark()}});
 async function parkSummon(action){parkBusy=true;try{let url='/api/park/summon?action='+action;if(action==='start'||action==='keepalive'){const lat=String($('parkLat')?.value||'').trim(),lon=String($('parkLon')?.value||'').trim(),ori=String($('parkOrient')?.value||'').trim();if(lat)url+='&lat='+encodeURIComponent(lat);if(lon)url+='&lon='+encodeURIComponent(lon);if(ori)url+='&orient='+encodeURIComponent(ori)}const r=await dashboardFetch(url,{method:'POST'});let s=null;try{s=await r.json()}catch(e){}if(!r.ok){if(s?.gate)alert('启动被拒绝：'+parkGateLabel(s.gate));}else if(s)renderPark(s);}catch(e){}finally{parkBusy=false;await fetchPark()}}
 $('parkStart')?.addEventListener('click',()=>parkSummon('start'));$('parkStop')?.addEventListener('click',()=>parkSummon('stop'));
 async function fetchAbout(){

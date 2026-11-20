@@ -3988,6 +3988,17 @@ static String parkSummonStatusJson() {
   jw.fixed("goalLat", cfg.latE6, 6u);
   jw.fixed("goalLon", cfg.lonE6, 6u);
   jw.fixed("goalOrientation", (int32_t)cfg.orientDeciDeg, 1u);
+  jw.u32("factorySpeedMph", cfg.factorySpeedMph);
+  jw.u32("maxSessionMs", cfg.maxSessionMs);
+  jw.boolean("fsdEnableM0", cfg.fsdEnableM0);
+  jw.boolean("fsdHasM0", cfg.fsdHasM0);
+  jw.boolean("autosteerM0", cfg.autosteerM0);
+  jw.boolean("panicLatched", st.panicLatched);
+  jw.u32("sessionAgeMs", st.armed ? (uint32_t)(now - st.sessionStartMs) : 0u);
+  jw.u32("factoryTxOk", st.factoryTxOk);
+  jw.u32("factoryTxFail", st.factoryTxFail);
+  jw.u32("udsTxOk", st.udsTxOk);
+  jw.u32("udsTxFail", st.udsTxFail);
   jw.string("gate", parkSummonGateName(gate));
   jw.u32("gateCode", gate);
   const uint8_t armGate = parkSummonArmGate(now);
@@ -4104,6 +4115,43 @@ static void httpParkControlUpdate() {
     }
     cfg.deadlineMs = (uint16_t)dl;
   }
+  if (server.hasArg("speedMph")) {
+    const long mph = server.arg("speedMph").toInt();
+    if (mph < 0 || mph > 100) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"speedMph must be 0..100\"}");
+      return;
+    }
+    cfg.factorySpeedMph = (uint8_t)mph;
+  }
+  if (server.hasArg("maxSessionMs")) {
+    const long ms = server.arg("maxSessionMs").toInt();
+    if (ms != 0 && (ms < 30000 || ms > 600000)) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"maxSessionMs must be 0 or 30000..600000\"}");
+      return;
+    }
+    cfg.maxSessionMs = (uint32_t)ms;
+  }
+  if (server.hasArg("fsdEnable")) {
+    if (!httpBoolArg("fsdEnable", v)) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid fsdEnable\"}");
+      return;
+    }
+    cfg.fsdEnableM0 = v;
+  }
+  if (server.hasArg("fsdHas")) {
+    if (!httpBoolArg("fsdHas", v)) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid fsdHas\"}");
+      return;
+    }
+    cfg.fsdHasM0 = v;
+  }
+  if (server.hasArg("autosteer")) {
+    if (!httpBoolArg("autosteer", v)) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid autosteer\"}");
+      return;
+    }
+    cfg.autosteerM0 = v;
+  }
   int32_t e6 = 0;
   if (server.hasArg("lat")) {
     if (!parkSummonParseDegrees("lat", -P4PS_LAT_LIMIT_E6, P4PS_LAT_LIMIT_E6, e6)) {
@@ -4204,6 +4252,55 @@ static void httpParkSummonAction() {
     json += ",\"saved\":false}";
   }
   server.send(200, "application/json", json);
+}
+
+// One-shot raw UDS payload on 0x64E (GTW -> PARK). The bytes are supplied by
+// the operator: this firmware never invents a diagnostic request. Guarded by
+// the master arm switch plus an explicit confirm=1 and a 500 ms rate limit.
+static void httpParkUds() {
+  ParkSummonCfg cfg;
+  ParkSummonStats st;
+  parkSummonSnapshot(cfg, st);
+  if (!cfg.enabled) {
+    server.send(409, "application/json", "{\"ok\":false,\"error\":\"master arm disabled\"}");
+    return;
+  }
+  if (!server.hasArg("data") || !server.hasArg("confirm") || server.arg("confirm") != "1") {
+    server.send(400, "application/json", "{\"ok\":false,\"error\":\"data=HEX (16 hex chars) and confirm=1 required\"}");
+    return;
+  }
+  String hex = server.arg("data");
+  hex.trim();
+  hex.replace(" ", "");
+  if (hex.length() != 16u) {
+    server.send(400, "application/json", "{\"ok\":false,\"error\":\"data must be exactly 16 hex characters\"}");
+    return;
+  }
+  uint8_t payload[8] = {};
+  for (uint8_t i = 0; i < 8; ++i) {
+    const char hi = hex.charAt(i * 2), lo = hex.charAt(i * 2 + 1);
+    const int vh = (hi >= '0' && hi <= '9') ? hi - '0' : (hi >= 'a' && hi <= 'f') ? hi - 'a' + 10
+        : (hi >= 'A' && hi <= 'F') ? hi - 'A' + 10 : -1;
+    const int vl = (lo >= '0' && lo <= '9') ? lo - '0' : (lo >= 'a' && lo <= 'f') ? lo - 'a' + 10
+        : (lo >= 'A' && lo <= 'F') ? lo - 'A' + 10 : -1;
+    if (vh < 0 || vl < 0) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"data contains non-hex characters\"}");
+      return;
+    }
+    payload[i] = (uint8_t)((vh << 4) | vl);
+  }
+  const uint32_t now = (uint32_t)millis();
+  if (st.udsLastMs != 0u && (uint32_t)(now - st.udsLastMs) < 500u) {
+    server.send(429, "application/json", "{\"ok\":false,\"error\":\"rate limited\"}");
+    return;
+  }
+  const bool ok = parkSummonSendUds(payload);
+  String json = parkSummonStatusJson();
+  if (!ok) {
+    json.remove(json.length() - 1);
+    json += ",\"udsSent\":false}";
+  }
+  server.send(ok ? 200 : 503, "application/json", json);
 }
 
 static void httpParkRxStats() {
@@ -7009,6 +7106,7 @@ static void webTask(void *arg) {
     server.on("/api/park/control", HTTP_GET, httpParkControl);
     server.on("/api/park/control", HTTP_POST, httpParkControlUpdate);
     server.on("/api/park/summon", HTTP_POST, httpParkSummonAction);
+    server.on("/api/park/uds", HTTP_POST, httpParkUds);
     server.on("/api/system/stats", HTTP_GET, httpSystemStats);
     server.on("/api/system/boot-capture.csv", HTTP_GET, httpBootCaptureCsv);
     server.on("/api/system/can-errors.json", HTTP_GET, httpCanErrorsJson);

@@ -52,6 +52,8 @@ enum ParkSummonGate : uint8_t {
   P4PS_GATE_SPEED,             // speed invalid or non-zero
   P4PS_GATE_PANIC,             // DI_summonInPanic
   P4PS_GATE_PARK_ACTIVE,       // park sequence running (mutually exclusive)
+  P4PS_GATE_SESSION_MAX,       // summon session exceeded its hard duration
+  P4PS_GATE_PANIC_LATCH,       // panic seen during a session; needs a fresh arm
   P4PS_GATE_TX_FAIL            // transmit rejected by the barrier/controller
 };
 
@@ -68,6 +70,8 @@ static inline const char *parkSummonGateName(uint8_t gate) {
     case P4PS_GATE_SPEED: return "SPEED_NOT_ZERO";
     case P4PS_GATE_PANIC: return "SUMMON_PANIC";
     case P4PS_GATE_PARK_ACTIVE: return "PARK_SEQUENCE_ACTIVE";
+    case P4PS_GATE_SESSION_MAX: return "SESSION_TIMEOUT";
+    case P4PS_GATE_PANIC_LATCH: return "PANIC_LATCHED";
     case P4PS_GATE_TX_FAIL: return "TX_REJECTED";
     default: return "UNKNOWN";
   }
@@ -88,6 +92,11 @@ struct ParkSummonCfg {
   int32_t  lonE6;              // goal longitude, degrees * 1e6
   int16_t  orientDeciDeg;      // goal heading, 0.1 deg (0..3599)
   uint16_t deadlineMs;         // keepalive window
+  uint8_t  factorySpeedMph;    // 0x425 APP_factoryGoalSpeed (0..100)
+  uint32_t maxSessionMs;       // hard session cap, 0 = unlimited
+  bool     fsdEnableM0;        // 0x3FD mux0 bit 46 UI_enableFullSelfDriving
+  bool     fsdHasM0;           // 0x3FD mux0 bit 47 UI_hasFullSelfDriving
+  bool     autosteerM0;        // 0x3FD mux0 bit 48 UI_autosteerActivation
 };
 
 static inline uint8_t parkSummonRateSanitizePure(uint8_t rateHz) {
@@ -133,6 +142,30 @@ static inline void parkSummonBuildGoalPure(const ParkSummonCfg &cfg, uint8_t out
   for (uint8_t i = 0; i < 7; ++i) setBit(out, 57 + i, ((orient >> i) & 1u) != 0u);
 }
 
+// 0x425 APP_factorySummonGoal: same lat/lon layout, 7-bit target speed in mph.
+static inline void parkSummonBuildFactoryGoalPure(const ParkSummonCfg &cfg, uint8_t out[8]) {
+  memset(out, 0, 8);
+  const uint32_t lat = (uint32_t)cfg.latE6 & 0x0FFFFFFFu;
+  const uint32_t lon = (uint32_t)cfg.lonE6 & 0x1FFFFFFFu;
+  for (uint8_t i = 0; i < 28; ++i) setBit(out, i, ((lat >> i) & 1u) != 0u);
+  for (uint8_t i = 0; i < 29; ++i) setBit(out, 28 + i, ((lon >> i) & 1u) != 0u);
+  const uint8_t speed = (uint8_t)(cfg.factorySpeedMph > 100u ? 100u : cfg.factorySpeedMph);
+  for (uint8_t i = 0; i < 7; ++i) setBit(out, 57 + i, ((speed >> i) & 1u) != 0u);
+}
+
+// 0x3FD mux0: FSD enable / possession / autosteer activation bits.
+static inline bool parkSummonApply3fdMux0Pure(uint8_t data[8], uint8_t dlc,
+                                              const ParkSummonCfg &cfg) {
+  if (data == nullptr || dlc != 8u) return false;
+  if ((data[0] & 0x07u) != 0u) return false;               // mux0 only
+  if (!cfg.fsdEnableM0 && !cfg.fsdHasM0 && !cfg.autosteerM0) return false;
+  setBit(data, 46, cfg.fsdEnableM0);
+  setBit(data, 47, cfg.fsdHasM0);
+  setBit(data, 48, cfg.autosteerM0);
+  setBit(data, 63, true);                                  // mux0 valid
+  return true;
+}
+
 // 0x3FD mux1: apply the three UI bits onto a stock copy.
 static inline bool parkSummonApply3fdMux1Pure(uint8_t data[8], uint8_t dlc,
                                               const ParkSummonCfg &cfg) {
@@ -176,12 +209,20 @@ struct ParkSummonStats {
   uint8_t  lastGate;
   uint32_t lastGoalMs;
   uint32_t armedMs;
+  uint32_t sessionStartMs;
+  uint32_t factoryTxOk;
+  uint32_t factoryTxFail;
+  uint32_t udsTxOk;
+  uint32_t udsTxFail;
+  uint32_t udsLastMs;
   bool     armed;
+  bool     panicLatched;
 };
 
 static ParkSummonCfg parkSummonCfg = {
     P4PS_CFG_VERSION, false, false, false, false, false, false,
-    false, 10, 0, 0, 0, P4PS_DEADLINE_DFLT_MS};
+    false, 10, 0, 0, 0, P4PS_DEADLINE_DFLT_MS,
+    0, 0, false, false, false};
 static ParkSummonStats parkSummonStats = {};
 static portMUX_TYPE parkSummonMux = portMUX_INITIALIZER_UNLOCKED;
 static uint32_t parkSummonNextTxMs = 0;
@@ -278,12 +319,16 @@ static uint8_t parkSummonEvaluateGate(const ParkSummonCfg &cfg, uint32_t now) {
   if (!cfg.enabled) return P4PS_GATE_DISABLED;
   if (canMaintenanceActive()) return P4PS_GATE_MAINTENANCE;
   if (!activeCanBIsChassis()) return P4PS_GATE_BUS;
+  if (parkSummonStats.panicLatched) return P4PS_GATE_PANIC_LATCH;
   if (parkRxSnap.diSummonPanic) return P4PS_GATE_PANIC;
   if (gateAPActive) return P4PS_GATE_AP_ACTIVE;
   if (!cfg.goalActive) return P4PS_GATE_NO_GOAL;
   if (!parkSummonStats.armed ||
       (uint32_t)(now - parkSummonStats.armedMs) > cfg.deadlineMs)
     return P4PS_GATE_DEADLINE;
+  if (cfg.maxSessionMs != 0u &&
+      (uint32_t)(now - parkSummonStats.sessionStartMs) > cfg.maxSessionMs)
+    return P4PS_GATE_SESSION_MAX;
   return P4PS_GATE_OK;
 }
 
@@ -312,10 +357,12 @@ static void parkSummonTxTick() {
     portENTER_CRITICAL(&parkSummonMux);
     parkSummonStats.goalBlocked++;
     parkSummonStats.lastGate = gate;
-    if (gate == P4PS_GATE_DEADLINE) {
+    if (gate == P4PS_GATE_DEADLINE || gate == P4PS_GATE_SESSION_MAX ||
+        gate == P4PS_GATE_PANIC || gate == P4PS_GATE_AP_ACTIVE) {
       parkSummonCfg.goalActive = false;
       parkSummonStats.armed = false;
       parkSummonStats.gateStops++;
+      if (gate == P4PS_GATE_PANIC) parkSummonStats.panicLatched = true;
     }
     portEXIT_CRITICAL(&parkSummonMux);
     return;
@@ -330,6 +377,21 @@ static void parkSummonTxTick() {
   memcpy(out.data, data, 8);
   const bool ok = parkSummonTransmit(out);
 
+  // Factory summon path: 0x425 carries the same goal plus a target speed.
+  if (cfg.factorySummon) {
+    uint8_t fdata[8];
+    parkSummonBuildFactoryGoalPure(cfg, fdata);
+    twai_message_t fout = {};
+    fout.identifier = 0x425;
+    fout.data_length_code = 8;
+    fout.flags = 0;
+    memcpy(fout.data, fdata, 8);
+    const bool fok = parkSummonTransmit(fout);
+    portENTER_CRITICAL(&parkSummonMux);
+    if (fok) parkSummonStats.factoryTxOk++; else parkSummonStats.factoryTxFail++;
+    portEXIT_CRITICAL(&parkSummonMux);
+  }
+
   parkSummonNextTxMs = now + (1000u / parkSummonRateSanitizePure(cfg.rateHz));
   portENTER_CRITICAL(&parkSummonMux);
   if (ok) {
@@ -341,6 +403,44 @@ static void parkSummonTxTick() {
     parkSummonStats.lastGate = P4PS_GATE_TX_FAIL;
   }
   portEXIT_CRITICAL(&parkSummonMux);
+}
+
+// 0x3FD mux0 echo. 'claimed' is true when TLSSC already replaced this frame,
+// because two replacements of the same stock frame would race on the bus.
+static void parkSummonObserve3fdMux0(const twai_message_t &src, bool claimed) {
+  ParkSummonCfg cfg;
+  portENTER_CRITICAL(&parkSummonMux);
+  cfg = parkSummonCfg;
+  portEXIT_CRITICAL(&parkSummonMux);
+  if (!cfg.enabled || claimed) return;
+  twai_message_t out = src;
+  if (!parkSummonApply3fdMux0Pure(out.data, out.data_length_code, cfg)) return;
+  const bool ok = parkSummonTransmit(out);
+  portENTER_CRITICAL(&parkSummonMux);
+  if (ok) parkSummonStats.muxOk++; else parkSummonStats.muxFail++;
+  portEXIT_CRITICAL(&parkSummonMux);
+}
+
+// One-shot raw UDS payload on 0x64E (GTW -> PARK). The caller supplies the
+// exact bytes: this module never guesses a diagnostic request.
+static bool parkSummonSendUds(const uint8_t payload[8]) {
+  ParkSummonCfg cfg;
+  portENTER_CRITICAL(&parkSummonMux);
+  cfg = parkSummonCfg;
+  portEXIT_CRITICAL(&parkSummonMux);
+  if (!cfg.enabled || payload == nullptr) return false;
+  if (canMaintenanceActive() || !activeCanBIsChassis()) return false;
+  twai_message_t out = {};
+  out.identifier = 0x64E;
+  out.data_length_code = 8;
+  out.flags = 0;
+  memcpy(out.data, payload, 8);
+  const bool ok = parkSummonTransmit(out);
+  portENTER_CRITICAL(&parkSummonMux);
+  if (ok) { parkSummonStats.udsTxOk++; parkSummonStats.udsLastMs = (uint32_t)millis(); }
+  else parkSummonStats.udsTxFail++;
+  portEXIT_CRITICAL(&parkSummonMux);
+  return ok;
 }
 
 // 0x3FD mux1 echo: modify the three UI bits on a stock copy and transmit.
@@ -410,9 +510,14 @@ static bool parkSummonApplyConfig(const ParkSummonCfg &next) {
 }
 
 static void parkSummonArmNow() {
+  const uint32_t now = (uint32_t)millis();
   portENTER_CRITICAL(&parkSummonMux);
   parkSummonStats.armed = true;
-  parkSummonStats.armedMs = (uint32_t)millis();
+  parkSummonStats.armedMs = now;
+  parkSummonStats.sessionStartMs = now;
+  // A latch survives until the physical panic condition is gone and the
+  // operator explicitly starts again.
+  if (!parkRxSnap.diSummonPanic) parkSummonStats.panicLatched = false;
   portEXIT_CRITICAL(&parkSummonMux);
 }
 
