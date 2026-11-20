@@ -1211,6 +1211,8 @@ static void systemMemoryWriteStatus(JsonWriterArduino &jw) {
 
 static void systemCoreWriteStatus(JsonWriterArduino &jw) {
   jw.string("fwVersion", FW_VERSION);
+  jw.string("buildTime", FW_BUILD_TIME);
+  jw.string("sourceEditTime", FW_SOURCE_EDIT);
   jw.string("chipModel", ESP.getChipModel());
   jw.u32("cpuFreqMHz", ESP.getCpuFreqMHz());
   jw.u32("cpuCores", ESP.getChipCores());
@@ -3470,6 +3472,9 @@ static String vehicleProfileStatusJson() {
   jw.boolean("migrationNotice", vehicleProfileMigrationNotice);
   jw.u32("profile", activeVehicleProfile);
   jw.string("profileName", vehicleProfileName(activeVehicleProfile));
+  jw.string("fwVersion", FW_VERSION);
+  jw.string("buildTime", FW_BUILD_TIME);
+  jw.string("sourceEditTime", FW_SOURCE_EDIT);
   jw.u32("topology", activeVehicleTopology);
   jw.string("topologyName", vehicleProfileTopologyName(activeVehicleTopology));
   jw.string("canA", activeProfileCanAName());

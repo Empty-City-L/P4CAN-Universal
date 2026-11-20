@@ -79,7 +79,16 @@
 #include "text_format_arduino.h"
 #include "json_writer_arduino.h"
 
-#define FW_VERSION "v3.35.3"
+#define FW_VERSION "v3.35.4"
+// Compile-time stamp: shown on the dashboard and in the mini program so a
+// flashed device can be identified against the build it came from.
+#define FW_BUILD_TIME __DATE__ " " __TIME__
+// Newest source edit time, stamped by tools/stamp_build.py before compiling.
+#if __has_include("build_stamp.h")
+#include "build_stamp.h"
+#else
+#define FW_SOURCE_EDIT "unknown"
+#endif
 
 #include "continuous_ap_fsm_pure.h"
 // Must precede core_state so `server` is typed as the BLE-aware subclass.

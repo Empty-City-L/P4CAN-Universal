@@ -4,3 +4,6 @@ Final-Build/
 *.merged.bin
 __pycache__/
 *.pyc
+build/
+build_out/
+Final-Build*/

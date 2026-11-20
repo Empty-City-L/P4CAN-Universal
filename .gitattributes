@@ -1,0 +1,8 @@
+* text=auto eol=lf
+*.bin binary
+*.merged.bin binary
+*.elf binary
+*.png binary
+*.jpg binary
+*.zip binary
+*.gzip binary

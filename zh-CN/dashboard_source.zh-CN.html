@@ -774,6 +774,7 @@ body.p4-2027 #preheatRaw .listkey{overflow-wrap:anywhere}
 <div class="listrow clickable" data-panel="panelApDriveProfile" id="apDriveProfileSettingsRow"><div><div class="listkey">AP 加速 / 能量回收</div><div class="listdesc" id="apDriveProfileDesc">AP 期间使用 Chill 加速和所选能量回收设置。</div></div><span class="chev">›</span></div>
 <div class="listrow clickable" data-panel="panelLighting"><div><div class="listkey">灯光功能</div><div class="listdesc">远光灯和灯光设置</div></div><span class="chev">›</span></div>
 <div class="listrow clickable" data-panel="panelBatteryPreheat" id="batteryPreheatSettingsRow"><div><div class="listkey">电池预热</div><div class="listdesc">预热电池并查看热状态。</div></div><span class="chev">›</span></div>
+<div class="listrow clickable" data-panel="panelPark" id="parkSettingsRow"><div><div class="listkey">泊车 / 召唤</div><div class="listdesc" id="parkSettingsDesc">Tesla Autopark 与 Summon 控制。</div></div><span class="chev">›</span></div>
 <div class="listrow"><div><div class="listkey">S3XY</div><div class="listdesc" id="s3xyFeatureDesc">使用 S3XY 按键执行已分配的车辆操作。</div></div><label class="toggle"><input id="s3xyFeatureToggle" type="checkbox"/><span class="track"></span></label></div>
 </section>
 <div class="sectionhead"><div class="sectiontitle">实验功能</div></div>
@@ -980,7 +981,50 @@ body.p4-2027 #preheatRaw .listkey{overflow-wrap:anywhere}
 <div class="body"><div class="r"><span class="rk2">模板 / 时效 / RX</span><span id="countryR79StockMeta">等待 0x3FD MUX1</span></div><div class="r"><span class="rk2">原始值</span><span class="labRaw" id="countryR79StockRaw">—</span></div></div>
 <div class="softNote">仅供监控。数值采样发生在 R79 覆盖 bit19=0 和所选 bit47 策略之前。</div></section>
 </div></section>
-<section class="panel" id="panelAbout"><div class="panelin"><div class="paneltop"><button aria-label="返回" class="backbtn">‹</button><div class="paneltitle">设置</div></div><div class="panelHero">关于</div><section class="card"><div class="body" style="padding:20px"><div class="sectiontitle">固件版本：</div><div id="aboutFirmwareVersion" style="font-size:28px;font-weight:750;margin-top:12px"></div><div class="sectiontitle" style="margin-top:24px">开发者：</div><div class="softNote" style="font-size:14px">LP_YL, XBmod, Frizull, 3dfx, SupXL</div><div class="sectiontitle">源代码：</div><a href="https://github.com/06066060606060/P4can-universal-unlock" target="_blank" rel="noopener noreferrer" style="display:block;margin-top:8px;overflow-wrap:anywhere;color:inherit">https://github.com/06066060606060/P4can-universal-unlock</a><div class="sectiontitle" style="margin-top:24px">项目 Discord：</div><a href="https://discord.gg/u8AvvVbJSm" target="_blank" rel="noopener noreferrer" style="display:block;margin-top:8px;overflow-wrap:anywhere;color:inherit">https://discord.gg/u8AvvVbJSm</a></div></section></div></section>
+<section class="panel" id="panelAbout"><div class="panelin"><div class="paneltop"><button aria-label="返回" class="backbtn">‹</button><div class="paneltitle">设置</div></div><div class="panelHero">关于</div><section class="card"><div class="body" style="padding:20px"><div class="sectiontitle">固件版本：</div><div id="aboutFirmwareVersion" style="font-size:28px;font-weight:750;margin-top:12px"></div><div class="sectiontitle" style="margin-top:18px">编译时间：</div><div id="aboutBuildTime" style="font-size:16px;font-weight:600;margin-top:6px;opacity:.85">—</div><div class="sectiontitle" style="margin-top:12px">源码编辑时间：</div><div id="aboutSourceEdit" style="font-size:16px;font-weight:600;margin-top:6px;opacity:.85">—</div><div class="sectiontitle" style="margin-top:24px">开发者：</div><div class="softNote" style="font-size:14px">LP_YL, XBmod, Frizull, 3dfx, SupXL</div><div class="sectiontitle">源代码：</div><a href="https://github.com/06066060606060/P4can-universal-unlock" target="_blank" rel="noopener noreferrer" style="display:block;margin-top:8px;overflow-wrap:anywhere;color:inherit">https://github.com/06066060606060/P4can-universal-unlock</a><div class="sectiontitle" style="margin-top:24px">项目 Discord：</div><a href="https://discord.gg/u8AvvVbJSm" target="_blank" rel="noopener noreferrer" style="display:block;margin-top:8px;overflow-wrap:anywhere;color:inherit">https://discord.gg/u8AvvVbJSm</a></div></section></div></section>
+<section class="panel" id="panelPark"><div class="panelin"><div class="paneltop"><button aria-label="返回" class="backbtn">‹</button><div class="paneltitle">设置</div></div><div class="panelHero">泊车 / 召唤</div><div class="panelSub">Tesla Autopark 与 Summon 控制。仅在驻车挡、车速 0 km/h、AP 未激活时允许启动，召唤目标需要持续保活。</div>
+<section class="card">
+<div class="settingToggleRow"><div><div class="listkey">启用泊车 / 召唤控制</div><div class="listdesc">总闸 · 关闭后立即停止下发</div></div><label class="toggle"><input id="parkMaster" type="checkbox"/><span class="track"></span></label></div>
+<div class="body"><div class="r"><span class="rk2">下发门控</span><span id="parkGate">—</span></div><div class="r"><span class="rk2">启动前置条件</span><span id="parkArmGate">—</span></div></div>
+</section>
+<div class="nagSectionLabel">自动泊车</div>
+<section class="card">
+<div class="settingToggleRow"><div><div class="listkey">启用 Tesla Autopark</div><div class="listdesc">0x3FD mux1 bit51</div></div><label class="toggle"><input id="parkAutopark" type="checkbox"/><span class="track"></span></label></div>
+<div class="settingToggleRow"><div><div class="listkey">侧方车位</div><div class="listdesc">0x238 bit30 · UI_parallelAutoparkEnabled</div></div><label class="toggle"><input id="parkParallel" type="checkbox"/><span class="track"></span></label></div>
+<div class="settingToggleRow"><div><div class="listkey">垂直车位</div><div class="listdesc">0x238 bit31 · UI_perpendicularAutoparkEnabled</div></div><label class="toggle"><input id="parkPerpendicular" type="checkbox"/><span class="track"></span></label></div>
+</section>
+<div class="nagSectionLabel">召唤</div>
+<section class="card">
+<div class="settingToggleRow"><div><div class="listkey">工厂召唤使能</div><div class="listdesc">0x3FD mux1 bit39 · UI_factorySummonEnable</div></div><label class="toggle"><input id="parkFactorySummon" type="checkbox"/><span class="track"></span></label></div>
+<div class="settingToggleRow"><div><div class="listkey">Hardcore Summon</div><div class="listdesc">0x3FD mux1 bit47 · UI_hardCoreSummon</div></div><label class="toggle"><input id="parkHardCore" type="checkbox"/><span class="track"></span></label></div>
+<div class="settingToggleRow"><div><div class="listkey">目标点下发</div><div class="listdesc">0x3DC UI_summonGoal 周期发送</div></div><label class="toggle"><input id="parkGoalActive" type="checkbox"/><span class="track"></span></label></div>
+<div class="fieldgrid">
+<div class="field"><label>目标纬度</label><input id="parkLat" inputmode="decimal" step="0.000001" type="number"/></div>
+<div class="field"><label>目标经度</label><input id="parkLon" inputmode="decimal" step="0.000001" type="number"/></div>
+<div class="field"><label>目标朝向（°）</label><input id="parkOrient" inputmode="decimal" step="0.1" type="number"/></div>
+<div class="field"><label>下发频率（Hz）</label><input id="parkRate" inputmode="numeric" max="20" min="1" type="number"/></div>
+<div class="field"><label>保活窗口（ms）</label><input id="parkDeadline" inputmode="numeric" max="10000" min="500" step="100" type="number"/></div>
+</div>
+<div class="controlgrid"><button class="btn primary" id="parkStart">开始召唤</button><button class="btn danger" id="parkStop">停止召唤</button></div>
+</section>
+<div class="nagSectionLabel">监控</div>
+<section class="card"><div class="labValueGrid">
+<div class="labValue"><div class="labValueK">泊车状态</div><div class="labValueV" id="parkStatus">—</div></div>
+<div class="labValue"><div class="labValueK">泊车指令</div><div class="labValueV" id="parkInstruction">—</div></div>
+<div class="labValue"><div class="labValueK">召唤状态</div><div class="labValueV" id="parkSummonState">—</div></div>
+<div class="labValue"><div class="labValueK">目标 TX 成功 / 失败</div><div class="labValueV" id="parkTx">0 / 0</div></div>
+<div class="labValue"><div class="labValueK">被门控阻止</div><div class="labValueV" id="parkBlocked">0</div></div>
+<div class="labValue"><div class="labValueK">保活超时停止</div><div class="labValueV" id="parkGateStops">0</div></div>
+</div><div class="body">
+<div class="r"><span class="rk2">驻车挡已确认</span><span id="parkGear">—</span></div>
+<div class="r"><span class="rk2">车速原始值 / 有效</span><span id="parkSpeed">—</span></div>
+<div class="r"><span class="rk2">AP 激活</span><span id="parkAp">—</span></div>
+<div class="r"><span class="rk2">召唤急停</span><span id="parkPanic">—</span></div>
+<div class="r"><span class="rk2">保活剩余</span><span id="parkArmed">—</span></div>
+<div class="r"><span class="rk2">位替换 TX 成功 / 失败 / 跳过</span><span id="parkMux">—</span></div>
+</div></section>
+<div class="softNote">信号位定义来自 talas9 DBC（2026.26.6.5），标注 layout-only。首次实车请只开启一项并观察车机反应。停止条件：总闸关闭、AP 激活、召唤急停、CAN 维护、保活超时。</div>
+</div></section>
 <section class="panel" id="panelLighting"><div class="panelin"><div class="paneltop"><button aria-label="返回" class="backbtn">‹</button><div class="paneltitle">设置</div></div><div class="panelHero">灯光功能</div><div class="panelSub">远光灯和灯光设置</div></div></section>
 <section class="panel" id="panelSmartShift"><div class="panelin"><div class="paneltop"><button aria-label="返回" class="backbtn">‹</button><div class="paneltitle">设置</div></div><div class="panelHero">SmartShift</div><div class="panelSub">实验性自动换挡 · 需要确认踩下制动踏板</div><section class="card"><div class="labControlRow"><div><div class="labControlTitle">自动换挡</div><div class="labControlSub">确认踩下制动踏板后允许发送 BODY 挡位请求</div></div><label class="toggle"><input id="autoShift_enabled" aria-label="自动换挡" type="checkbox" disabled/><span class="track"></span></label></div><div class="labControlRow"><div><div class="labControlTitle">要求系好安全带</div><div class="labControlSub">未确认安全带状态时阻止请求</div></div><label class="toggle"><input id="autoShift_requireSeatbelt" aria-label="要求系好安全带" type="checkbox" disabled/><span class="track"></span></label></div><div class="labControlRow"><div><div class="labControlTitle">D/R 转向确认</div><div class="labControlSub">无雷达或车辆目标时使用</div></div><label class="toggle"><input id="autoShift_steeringFallback" aria-label="D/R 转向确认" type="checkbox" disabled/><span class="track"></span></label></div><div class="labControlRow"><div><div class="labControlTitle">停车挡转向选择</div><div class="labControlSub">踩住制动踏板并转动方向盘以选择 D/R</div></div><label class="toggle"><input id="autoShift_parkSteeringFallback" aria-label="停车挡转向选择" type="checkbox" disabled/><span class="track"></span></label></div><div class="labControlRow"><div><div class="labControlTitle">D/R 障碍物转向确认</div><div class="labControlSub">D/R 挡位下雷达检测到目标时要求转动方向盘确认</div></div><label class="toggle"><input id="autoShift_requireSteering" aria-label="D/R 障碍物转向确认" type="checkbox" disabled/><span class="track"></span></label></div><div class="labControlRow"><div class="labControlTitle">协议</div><select class="selectArrow labSelect" id="autoShift_protocol" aria-label="Shifting protocol" disabled><option value="AUTO">自动</option><option value="V12">V12 · 0x229</option><option value="V13V14">V13/V14 · 0x678</option></select></div><div class="labControlRow"><div class="labControlTitle">车速来源</div><select class="selectArrow labSelect" id="autoShift_speedBus" aria-label="车速来源" disabled><option value="0">车身</option><option value="1">底盘</option><option value="2">PARTY</option></select></div><div class="body" style="padding:18px"><div class="fieldgrid"><div class="field"><label for="autoShift_maxKph">最高换挡车速（km/h）</label><input id="autoShift_maxKph" type="number" min="0" max="8" step="1" value="8" disabled/></div><div class="field"><label for="autoShift_hardCutKph">强制限速阈值（km/h）</label><input id="autoShift_hardCutKph" type="number" min="1" max="30" step="1" value="10" disabled/></div><div class="field"><label for="autoShift_cooldownMs">冷却时间（毫秒）</label><input id="autoShift_cooldownMs" type="number" min="0" max="10000" step="1" value="200" disabled/></div><div class="field"><label for="autoShift_obstacleCm">障碍物阈值（厘米）</label><input id="autoShift_obstacleCm" type="number" min="1" max="499" step="1" value="60" disabled/></div><div class="field"><label for="autoShift_pDeg">停车挡转向角度（°）</label><input id="autoShift_pDeg" type="number" min="1" max="720" step="1" value="15" disabled/></div><div class="field"><label for="autoShift_drDeg">D/R 转向角度（°）</label><input id="autoShift_drDeg" type="number" min="1" max="720" step="1" value="30" disabled/></div><div class="field"><label for="autoShift_obstacleDeg">障碍物确认转向角度（°）</label><input id="autoShift_obstacleDeg" type="number" min="1" max="720" step="1" value="30" disabled/></div></div></div><div class="body"><div class="r"><span>执行状态</span><span id="autoShiftState">—</span></div><div class="r"><span>目标 / 来源</span><span id="autoShiftCandidate">—</span></div><div class="r"><span>门控 / 原因</span><span id="autoShiftReason">—</span></div><div class="r"><span>请求 / 已确认 / 失败</span><span id="autoShiftCounts">—</span></div><div class="r"><span>请求模板 V12 / V13–14</span><span id="autoShiftTemplates">—</span></div></div><div class="softNote">每次请求都必须重新踩下制动踏板。不支持的路由和过期输入会阻止执行。停车挡转向选择仅针对 Model Y 旧款进行校准。</div><div class="softNote">kl79613 提供的源代码</div></section></div></section>
 <section class="panel" id="panelBatteryPreheat"><div class="panelin"><div class="paneltop"><button aria-label="返回" class="backbtn">‹</button><div class="paneltitle">设置</div></div>
@@ -1302,8 +1346,51 @@ function modeInfo(ds,valid){if(!valid&&Number(ds)!==255)return['AP UNKNOWN','war
 function apPresentation(ds,valid){const n=Number(ds);if(valid&&n===3)return{state:'AUTOSTEER',title:'转向',label:'自动辅助驾驶 · Autosteer',sub:'自动转向灯会等待 NOA。'};if(valid&&n===4)return{state:'AUTOSTEER',title:'转向',label:'自动辅助驾驶 · Autosteer（受限）',sub:'自动转向灯会等待 NOA。'};if(valid&&n===5)return{state:'NOA',title:'导航',label:'自动辅助驾驶 · NOA 导航',sub:'NOA 导航已启用。'};if(valid&&n===6)return{state:'NOA',title:'导航',label:'自动辅助驾驶 · FSD',sub:'NOA 导航已启用。'};if(valid&&[0,1,2].includes(n))return{state:'STANDBY',title:'待机',label:'自动辅助驾驶未开启',sub:'等待自动辅助驾驶启动。'};return{state:'STANDBY',title:'AP 状态未知',label:'自动辅助驾驶 · 状态未知',sub:'等待自动辅助驾驶启动。'}}
 function renderApPresentation(ds,valid){const p=apPresentation(ds,valid);document.body.dataset.ap=p.state;$('apMode').textContent=p.title;$('apMode').className='mode';$('apModeLabel').textContent=p.label;$('apModeSub').textContent=p.sub;return p}
 const TURN={0:'IDLE',2:'RIGHT',4:'UP_2',6:'LEFT',7:'LEFT legacy',8:'DOWN_2'};const ALC={0:'DISABLED',1:'NO LANES',2:'SONICS INVALID',3:'TP FOLLOW',4:'EXITING HIGHWAY',5:'VEHICLE SPEED',6:'AVAILABLE LEFT',7:'AVAILABLE RIGHT',8:'AVAILABLE BOTH',9:'IN PROGRESS LEFT',10:'IN PROGRESS RIGHT',11:'WAIT SIDE LEFT',12:'WAIT SIDE RIGHT',13:'WAIT FWD LEFT',14:'WAIT FWD RIGHT',15:'ABORT OBST LEFT',16:'ABORT OBST RIGHT',17:'POOR VIEW',18:'LC HEALTH BAD',19:'BLINKER OFF',20:'ABORT OTHER',21:'SOLID LANE',22:'TTC LEFT',23:'TTC+USS LEFT',24:'TTC RIGHT',25:'TTC+USS RIGHT',26:'LANE TYPE LEFT',27:'LANE TYPE RIGHT',28:'WAIT HANDS ON',29:'TIMEOUT',30:'MISSION INVALID',31:'SNA'};
+let parkSaved=null,parkBusy=false;
+const PARK_STATUS_NAMES=['NOT_AVAILABLE','SEARCHING','GUIDANCE_LEFT','GUIDANCE_RIGHT','PRE_GUIDANCE','GUIDANCE_FINISHED','FAULT'];
+const PARK_INSTR_NAMES=['NO_MESSAGE','STOP','DRIVE_FORWARD','DRIVE_BACKWARD','ABORTED','EXPLORATION','—','SNA'];
+const SUMMON_STATE_NAMES=['INIT','IDLE','ARMED','ACTIVE','COMPLETE','FAULT','UNAVAILABLE'];
+function parkGateLabel(g){return ({OK:'OK',DISABLED:'总闸关闭',NO_GOAL:'未启动',KEEPALIVE_EXPIRED:'保活超时',CAN_MAINTENANCE:'CAN 维护中',BUS_NOT_CHASSIS:'非底盘总线',GEAR_NOT_PARK:'未在驻车挡',AP_ACTIVE:'AP 已激活',SPEED_NOT_ZERO:'车速非零',SUMMON_PANIC:'召唤急停',PARK_SEQUENCE_ACTIVE:'泊车进行中',TX_REJECTED:'发送被拒'})[g]||g||'—'}
+function renderPark(s){
+  if(!s)return;
+  const set=(id,v)=>{const e=$(id);if(e)e.textContent=v};
+  const chk=(id,v)=>{const e=$(id);if(e&&!parkBusy)e.checked=!!v};
+  chk('parkMaster',s.enabled);chk('parkAutopark',s.autopark);chk('parkParallel',s.parallelPark);chk('parkPerpendicular',s.perpendicularPark);
+  chk('parkFactorySummon',s.factorySummon);chk('parkHardCore',s.hardCoreSummon);chk('parkGoalActive',s.goalActive);
+  const lat=$('parkLat'),lon=$('parkLon'),ori=$('parkOrient'),rate=$('parkRate'),dl=$('parkDeadline');
+  if(lat&&document.activeElement!==lat)lat.value=Number(s.goalLat||0).toFixed(6);
+  if(lon&&document.activeElement!==lon)lon.value=Number(s.goalLon||0).toFixed(6);
+  if(ori&&document.activeElement!==ori)ori.value=Number(s.goalOrientation||0).toFixed(1);
+  if(rate&&document.activeElement!==rate)rate.value=String(s.rateHz||10);
+  if(dl&&document.activeElement!==dl)dl.value=String(s.deadlineMs||2500);
+  set('parkGate',parkGateLabel(s.gate));
+  set('parkArmGate',parkGateLabel(s.armGate));
+  const ps=Number(s.parkStatus);set('parkStatus',(PARK_STATUS_NAMES[ps]||'—')+' ('+ps+')');
+  const pi=Number(s.parkInstruction);set('parkInstruction',PARK_INSTR_NAMES[pi]||'—');
+  const es=Number(s.epblSummonState);set('parkSummonState',(SUMMON_STATE_NAMES[es]||'—')+' ('+es+')');
+  set('parkTx',(s.goalTxOk||0)+' / '+(s.goalTxFail||0));
+  set('parkBlocked',String(s.goalBlocked||0));
+  set('parkGateStops',String(s.gateStops||0));
+  set('parkGear',s.gearParkConfirmed?'已确认':'否');
+  set('parkSpeed',(s.speedRaw??'—')+' / '+(s.speedValid?'有效':'无效'));
+  set('parkAp',s.apActive?'激活':'未激活');
+  set('parkPanic',s.summonPanic?'触发':'—');
+  set('parkArmed',s.armed?(Math.max(0,(s.deadlineMs||0)-(s.armedAgeMs||0))+' ms'):'未保活');
+  set('parkMux',(s.muxOk||0)+' / '+(s.muxFail||0)+' / '+(s.muxSkipped||0));
+  const has=(s.enabled===true);
+  ['parkAutopark','parkParallel','parkPerpendicular','parkFactorySummon','parkHardCore','parkGoalActive'].forEach(id=>{const e=$(id);if(e)e.disabled=parkBusy||!has});
+  ['parkStart','parkStop'].forEach(id=>{const e=$(id);if(e)e.disabled=parkBusy});
+}
+async function fetchPark(prefetched=null){try{const s=prefetched||await jget('/api/park/control');parkSaved=s;renderPark(s)}catch(e){}}
+async function parkPost(qs,jsonToo=true){parkBusy=true;try{const r=await post('/api/park/control?'+qs);let s=null;try{s=await r.json()}catch(e){}return s}finally{parkBusy=false;parkSaved=null}}
+function parkToggle(id,param){const e=$(id);if(!e)return;e.onchange=async()=>{const v=e.target.checked?1:0;let s=null;try{s=await parkPost(param+'='+v)}catch(err){s=null}if(s)renderPark(s);else await fetchPark();}}
+parkToggle('parkMaster','enabled');parkToggle('parkAutopark','autopark');parkToggle('parkParallel','parallel');parkToggle('parkPerpendicular','perpendicular');parkToggle('parkFactorySummon','factorySummon');parkToggle('parkHardCore','hardCoreSummon');parkToggle('parkGoalActive','goalActive');
+const parkNum=(id,param)=>$(id)?.addEventListener('change',async e=>{const raw=String(e.target.value||'').trim();if(!raw)return;const s=await parkPost(param+'='+encodeURIComponent(raw));if(s)renderPark(s);else await fetchPark()});
+parkNum('parkRate','rateHz');parkNum('parkDeadline','deadlineMs');parkNum('parkLat','lat');parkNum('parkLon','lon');parkNum('parkOrient','orient');
+async function parkSummon(action){parkBusy=true;try{let url='/api/park/summon?action='+action;if(action==='start'||action==='keepalive'){const lat=String($('parkLat')?.value||'').trim(),lon=String($('parkLon')?.value||'').trim(),ori=String($('parkOrient')?.value||'').trim();if(lat)url+='&lat='+encodeURIComponent(lat);if(lon)url+='&lon='+encodeURIComponent(lon);if(ori)url+='&orient='+encodeURIComponent(ori)}const r=await dashboardFetch(url,{method:'POST'});let s=null;try{s=await r.json()}catch(e){}if(!r.ok){if(s?.gate)alert('启动被拒绝：'+parkGateLabel(s.gate));}else if(s)renderPark(s);}catch(e){}finally{parkBusy=false;await fetchPark()}}
+$('parkStart')?.addEventListener('click',()=>parkSummon('start'));$('parkStop')?.addEventListener('click',()=>parkSummon('stop'));
 async function fetchAbout(){
-  try{const s=await jget('/api/system/stats?section=system');if(s.fwVersion)$('aboutFirmwareVersion').textContent=s.fwVersion;else if(!$('aboutFirmwareVersion').textContent)$('aboutFirmwareVersion').textContent='Unavailable';}
+  try{const s=await jget('/api/system/stats?section=system');if(s.fwVersion)$('aboutFirmwareVersion').textContent=s.fwVersion;else if(!$('aboutFirmwareVersion').textContent)$('aboutFirmwareVersion').textContent='Unavailable';if($('aboutBuildTime'))$('aboutBuildTime').textContent=s.buildTime||'—';if($('aboutSourceEdit'))$('aboutSourceEdit').textContent=s.sourceEditTime||'—';}
   catch(e){if(!$('aboutFirmwareVersion').textContent)$('aboutFirmwareVersion').textContent='Unavailable';}
 }
 let smartShiftSaved=null,smartShiftBusy=false,smartShiftGeneration=0;
@@ -2384,6 +2471,7 @@ function pollTick(force=false){
   else if(p==='panelAbout')pollDue('about',3000,fetchAbout,now,force);
   else if(p==='panelSmartShift')pollDue('smartShift',1000,fetchSmartShift,now,force);
   else if(p==='panelBatteryPreheat')pollDue('preheat',1500,fetchPreheat,now,force);
+  else if(p==='panelPark')pollDue('park',1000,fetchPark,now,force);
   else if(p==='panelServiceMode')pollDue('serviceSettings',800,fetchServiceSettings,now,force);
   else if(p==='panelFsd'){pollDue('fsdSettings',800,fetchFsdSettings,now,force);}
   else if(p==='panelContinuousAp')pollDue('continuousAp',800,fetchContinuousAp,now,force);
