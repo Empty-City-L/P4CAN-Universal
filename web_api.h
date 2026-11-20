@@ -3937,6 +3937,51 @@ static void httpCanGpioFailure(int status, const char *error) {
   jw.finish();
   server.send(status, "application/json", json);
 }
+static void httpParkRxStats() {
+  ParkRxSnapshot snap;
+  portENTER_CRITICAL(&parkRxMux);
+  snap = parkRxSnap;
+  portEXIT_CRITICAL(&parkRxMux);
+  const uint32_t now = millis();
+  String json;
+  JsonWriterArduino jw(json);
+  jw.boolean("ok", true);
+  // 泊车路径控制 0x21E
+  jw.u32("parkStatus", snap.pscParkStatus);
+  jw.u32("abortReason", snap.pscAbortReason);
+  jw.u32("parkInstruction", snap.pscParkInstruction);
+  jw.u32("parallelSpace", snap.pscParallelSpace);
+  jw.u32("crossSpace", snap.pscCrossSpace);
+  jw.u32("parallelRight", snap.pscParallelRight);
+  jw.u32("parallelLeft", snap.pscParallelLeft);
+  jw.u32("crossRight", snap.pscCrossRight);
+  jw.u32("crossLeft", snap.pscCrossLeft);
+  jw.u32("maxVelocityDeci", snap.pscMaxVelocityDeci);
+  jw.u32("maneuverDistance", snap.pscManeuverDistance);
+  jw.boolean("angleActive", snap.pscAngleActive);
+  jw.u32("angleRequestDeci", snap.pscAngleRequestDeci);
+  jw.u32("pscFrames", snap.pscFrames);
+  jw.u32("pscAgeMs", snap.pscFrames ? (now - snap.pscLastMs) : 999999UL);
+  // 泊车系统 0x31E
+  jw.u32("parkSysState", snap.parkSysState);
+  jw.u32("parkStatusFrames", snap.parkStatusFrames);
+  jw.u32("parkStatusAgeMs", snap.parkStatusFrames ? (now - snap.parkStatusLastMs) : 999999UL);
+  // EPBL 召唤状态 0x288
+  jw.u32("summonState", snap.epblSummonState);
+  jw.boolean("summonEnabled", snap.epblSummonEnabled);
+  jw.u32("epblSummonFault", snap.epblSummonFault);
+  jw.u32("epblFrames", snap.epblFrames);
+  jw.u32("epblAgeMs", snap.epblFrames ? (now - snap.epblLastMs) : 999999UL);
+  // APB 0x258
+  jw.u32("apbSummonUnavail", snap.apbSummonUnavail);
+  jw.u32("apbAgeMs", snap.apbLastMs ? (now - snap.apbLastMs) : 999999UL);
+  // DI 0x286
+  jw.boolean("diSummonPanic", snap.diSummonPanic);
+  jw.u32("diAgeMs", snap.diLastMs ? (now - snap.diLastMs) : 999999UL);
+  jw.finish();
+  server.send(200, "application/json", json);
+}
+
 static void httpCanGpioStatus() {
   P4CanGpioMap saved{};
   const P4CanGpioSavedState state = p4CanGpioReadSaved(saved);

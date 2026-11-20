@@ -526,6 +526,7 @@ static void canTaskNativeA(void* arg) {
       continuousApObserveStock(0, partyId, rxf.data, rxf.can_dlc, countryRxEpoch, prefetchedRxMs[bi]);
       canTxMarkFresh(CAN_TX_FRESH_PARTY); // physical CAN A fresh in this recovery epoch
       bootCaptureObservePartyFrame(partyId, rxf.can_dlc, rxf.data);
+      parkRxObserveCanA(partyId, rxf.can_dlc, rxf.data);
       researchCaptureObserveParty(partyId, rxf.can_dlc, rxf.data);
       driverMonitorCaptureObserve(DRIVER_MONITOR_BUS_A, partyId, rxf.can_dlc, rxf.data);
       if (partyId == UI_CHASSIS_CONTROL_ID && rxf.can_dlc >= 8)
@@ -786,6 +787,16 @@ static void canTaskTwai(void* arg) {
             (void)nagProcessTsl9Twai399(f);
             handle921(f.data, f.data_length_code);
           }
+          break;
+        // ---- PARK / summon read-only monitor (talas9 layout, display only) ----
+        case 542:   // 0x21E PARK_pscStatus (CH bus)
+          if (f.data_length_code >= 8) parkRxObservePscStatus(f.data, f.data_length_code);
+          break;
+        case 798:   // 0x31E PARK_status
+          if (f.data_length_code >= 1) parkRxObserveParkStatus(f.data, f.data_length_code);
+          break;
+        case 600:   // 0x258 APB_status (summon unavailable reason)
+          if (f.data_length_code >= 3) parkRxObserveApbStatus(f.data, f.data_length_code);
           break;
         // Model YL/public-DBC reference: UI_driverAssistMapData road context.
         case 0x238:

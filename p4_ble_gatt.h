@@ -217,6 +217,7 @@ static const P4BleRoute P4BLE_ROUTES[] = {
   { "system/reinit-can", P4BLE_METHOD_POST, httpCanHardReinit },
   { "system/reset-settings", P4BLE_METHOD_POST, httpResetFirmwareSettings },
   { "system/can-gpio", P4BLE_METHOD_GET, httpCanGpioStatus },
+  { "park/stats", P4BLE_METHOD_GET, httpParkRxStats },
   { "system/can-gpio", P4BLE_METHOD_POST, httpCanGpioSet },
   { "features/status", P4BLE_METHOD_GET, httpFeatureStatus },
   { "features/lab", P4BLE_METHOD_POST, httpFeatureLab },
