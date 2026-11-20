@@ -1,6 +1,19 @@
 # P4CAN BLE 控制通道改造说明（v3.35.3）
 
 > 状态：**已实机烧录验证通过**（2026-11-20，ESP32-P4 rev v3.2，COM31）
+> 当前固件：**中文版**（`firmware/P4CAN-BLE-v3.35.3.zh-CN.OTA.REV3.bin`）
+
+## 关于中文 / 英文界面（重要）
+
+原厂 Release 提供 **4 个变体**：英文/中文 × REV3/REV1.X。官方源码包自带的 `index_html.h` 是**英文** dashboard 的 gzip 数组，所以直接用 arduino-cli 编译会得到英文界面。
+
+本工程已把 `index_html.h` 替换为 **zh-CN dashboard**（`zh-CN/dashboard_source.zh-CN.html` gzip 后 107,821 字节），编译出来就是中文界面，与原厂中文固件一致。
+
+如果需要英文版：`git checkout 7253a63 -- index_html.h` 即可切回英文基线。
+
+## 关于底部页签数量
+
+底部导航实际有 3 个按钮：`主页 / 设备 / 设置`。其中 **「设备」默认隐藏**（class `hiddenByProfile`），只有 **S3XY 蓝牙总开关打开时**才出现。所以默认只看到 2 个；开启 S3XY 后会变 3 个，关掉又回到 2 个。这不是固件差异。
 
 ## 背景
 
