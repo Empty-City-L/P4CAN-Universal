@@ -45,14 +45,15 @@
 #define P4BLE_REQ_CHAR_UUID "50633420-0002-4c41-9f2e-503443414e00"
 #define P4BLE_RSP_CHAR_UUID "50633420-0003-4c41-9f2e-503443414e00"
 
-#define P4BLE_MAX_BODY 900          // notify() payload cap (keep under MTU-safe limit)
-#define P4BLE_HTTP_TIMEOUT_MS 6000  // POST (NVS write) can be slower than GET
-#define P4BLE_HTTP_IDLE_MS 500      // stop early once the body stops arriving
+#define P4BLE_MAX_BODY 4096         // full-body cap before …TRUNC (paged to client)
+#define P4BLE_HTTP_TIMEOUT_MS 6000
+#define P4BLE_HTTP_IDLE_MS 500
 
 static BLEServer *p4bleServer = nullptr;
 static BLECharacteristic *p4bleReqChar = nullptr;
 static BLECharacteristic *p4bleRspChar = nullptr;
 static volatile bool p4bleClientConnected = false;
+static uint16_t p4bleConnId = 0xFFFF;   // peer connection id for MTU lookup
 static char p4bleDeviceName[32] = "P4-CAN";
 static char p4bleLastError[64] = "";
 
@@ -63,30 +64,280 @@ static const char *p4bleLastErrorText() { return p4bleLastError; }
  * Perform an HTTP request against the device's own web server on loopback.
  * Returns the raw response text (status line + body compressed onto one line).
  */
+// ---------------------------------------------------------------------------
+// Generic dispatch: BLE can execute ANY web /api handler by path.
+// This is what makes the BLE channel behave like Wi-Fi: same handler, same
+// validation, same NVS persistence, same response JSON.
+// ---------------------------------------------------------------------------
+#define P4BLE_METHOD_GET  0
+#define P4BLE_METHOD_POST 1
+
+struct P4BleRoute {
+  const char *path;
+  uint8_t method;
+  void (*fn)();
+};
+
+static const P4BleRoute P4BLE_ROUTES[] = {
+  { "profile/status", P4BLE_METHOD_GET, httpProfileStatus },
+  { "profile/select", P4BLE_METHOD_POST, httpProfileSelect },
+  { "system/stats", P4BLE_METHOD_GET, httpSystemStats },
+  { "system/reboot", P4BLE_METHOD_POST, httpRebootP4Can },
+  { "system/reset-stats", P4BLE_METHOD_POST, httpResetRuntimeStats },
+  { "system/reinit-can", P4BLE_METHOD_POST, httpCanHardReinit },
+  { "system/reset-settings", P4BLE_METHOD_POST, httpResetFirmwareSettings },
+  { "system/can-gpio", P4BLE_METHOD_GET, httpCanGpioStatus },
+  { "system/can-gpio", P4BLE_METHOD_POST, httpCanGpioSet },
+  { "features/status", P4BLE_METHOD_GET, httpFeatureStatus },
+  { "features/lab", P4BLE_METHOD_POST, httpFeatureLab },
+  { "features/preheat", P4BLE_METHOD_POST, httpFeaturePreheat },
+  { "features/door-cancel", P4BLE_METHOD_POST, httpFeatureDoorCancel },
+  { "features/ap-drive-profile", P4BLE_METHOD_POST, httpFeatureApDriveProfile },
+  { "features/s3xy", P4BLE_METHOD_POST, httpFeatureS3xy },
+  { "nag/config", P4BLE_METHOD_GET, httpNagConfig },
+  { "nag/stats", P4BLE_METHOD_GET, httpNagStats },
+  { "nag/update", P4BLE_METHOD_POST, httpNagUpdate },
+  { "nag/mode", P4BLE_METHOD_POST, httpNagSetMode },
+  { "nag/reset", P4BLE_METHOD_POST, httpNagReset },
+  { "nag/h-variant", P4BLE_METHOD_POST, httpNagSetHumanVariant },
+  { "nag/h-profile/stats", P4BLE_METHOD_GET, httpNagHumanProfileStats },
+  { "nag/h-profile/update", P4BLE_METHOD_POST, httpNagHumanProfileUpdate },
+  { "nag/h-profile/reset", P4BLE_METHOD_POST, httpNagHumanProfileReset },
+  { "preheat/stats", P4BLE_METHOD_GET, httpPreheatStats },
+  { "preheat/set", P4BLE_METHOD_POST, httpPreheatSet },
+  { "fsd/stats", P4BLE_METHOD_GET, httpFsdSettingsStats },
+  { "fsd/update", P4BLE_METHOD_POST, httpFsdSettingsUpdate },
+  { "ulc/stats", P4BLE_METHOD_GET, httpUlcStats },
+  { "ulc/update", P4BLE_METHOD_POST, httpUlcUpdate },
+  { "label/auto-lane-change/stats", P4BLE_METHOD_GET, httpAutoLaneChangeLabStats },
+  { "lab/auto-lane-change/stats", P4BLE_METHOD_GET, httpAutoLaneChangeLabStats },
+  { "lab/auto-lane-change/update", P4BLE_METHOD_POST, httpAutoLaneChangeLabUpdate },
+  { "vision-control/stats", P4BLE_METHOD_GET, httpVisionControlStats },
+  { "vision-control/update", P4BLE_METHOD_POST, httpVisionControlUpdate },
+  { "lab/vision-control/stats", P4BLE_METHOD_GET, httpVisionControlStats },
+  { "lab/vision-control/update", P4BLE_METHOD_POST, httpVisionControlUpdate },
+  { "country/stats", P4BLE_METHOD_GET, httpCountryOverrideStats },
+  { "country/update", P4BLE_METHOD_POST, httpCountryOverrideUpdate },
+  { "lab/country/stats", P4BLE_METHOD_GET, httpCountryOverrideStats },
+  { "lab/country/update", P4BLE_METHOD_POST, httpCountryOverrideUpdate },
+  { "continuous-ap/config", P4BLE_METHOD_GET, httpContinuousApControlConfig },
+  { "continuous-ap/config", P4BLE_METHOD_POST, httpContinuousApControlUpdate },
+  { "driver-monitoring/config", P4BLE_METHOD_GET, httpDriverMonitoringControlConfig },
+  { "driver-monitoring/config", P4BLE_METHOD_POST, httpDriverMonitoringControlUpdate },
+  { "isa-suppression/config", P4BLE_METHOD_GET, httpIsaSuppressionControlConfig },
+  { "isa-suppression/config", P4BLE_METHOD_POST, httpIsaSuppressionControlUpdate },
+  { "summon/stats", P4BLE_METHOD_GET, httpSummonStats },
+  { "summon/tlssc-enable", P4BLE_METHOD_POST, httpSummonTlsscEnable },
+  { "summon/tlssc-disable", P4BLE_METHOD_POST, httpSummonTlsscDisable },
+  { "summon/tlssc-highway-gate", P4BLE_METHOD_POST, httpSummonTlsscHighwayGate },
+  { "summon/tlssc-noa-block", P4BLE_METHOD_POST, httpSummonTlsscNoaBlock },
+  { "blinkA/stats", P4BLE_METHOD_GET, httpBlinkAStats },
+  { "blinkA/enable", P4BLE_METHOD_POST, httpBlinkAEnable },
+  { "blinkA/disable", P4BLE_METHOD_POST, httpBlinkADisable },
+  { "blinkA/delay", P4BLE_METHOD_POST, httpBlinkADelay },
+  { "blinkA/timing", P4BLE_METHOD_POST, httpBlinkATiming },
+  { "blinkA/tx-mode", P4BLE_METHOD_POST, httpBlinkATxMode },
+  { "r79/stats", P4BLE_METHOD_GET, httpR79Stats },
+  { "r79/update", P4BLE_METHOD_POST, httpR79Update },
+  { "r79/ap-control/stats", P4BLE_METHOD_GET, httpR79ApControlStats },
+  { "r79/ap-control/update", P4BLE_METHOD_POST, httpR79ApControlUpdate },
+  { "pedalmap/stats", P4BLE_METHOD_GET, httpPedalMapStats },
+  { "pedalmap/set", P4BLE_METHOD_POST, httpPedalMapSet },
+  { "smartshift/stats", P4BLE_METHOD_GET, httpGearShiftStatus },
+  { "smartshift/update", P4BLE_METHOD_POST, httpGearShiftConfig },
+  { "service-mode/stats", P4BLE_METHOD_GET, httpServiceSettingsStats },
+  { "service-mode/enter", P4BLE_METHOD_POST, httpServiceSettingsEnter },
+  { "service-mode/restore", P4BLE_METHOD_POST, httpServiceSettingsRestore },
+  { "s3xy/stats", P4BLE_METHOD_GET, httpS3xyStats },
+  { "s3xy/bluetooth-enable", P4BLE_METHOD_POST, httpS3xyBluetoothEnable },
+  { "s3xy/bluetooth-disable", P4BLE_METHOD_POST, httpS3xyBluetoothDisable },
+  { "s3xy/auto-enable", P4BLE_METHOD_POST, httpS3xyAutoEnable },
+  { "s3xy/auto-disable", P4BLE_METHOD_POST, httpS3xyAutoDisable },
+  { "researchcapture/stats", P4BLE_METHOD_GET, httpResearchCaptureStats },
+  { "drivermonitor/stats", P4BLE_METHOD_GET, httpDriverMonitorStats },
+  { "drivermonitor/start", P4BLE_METHOD_POST, httpDriverMonitorStart },
+  { "drivermonitor/reset", P4BLE_METHOD_POST, httpDriverMonitorReset },
+  { "snapshot", P4BLE_METHOD_GET, httpSnapshot },
+};
+
+static String p4bleUrlDecode(const String &in) {
+  String out;
+  out.reserve(in.length());
+  for (unsigned int i = 0; i < in.length(); ++i) {
+    char c = in[i];
+    if (c == '+') { out += ' '; continue; }
+    if (c == '%' && i + 2 < in.length()) {
+      auto hex = [](char h) -> int {
+        if (h >= '0' && h <= '9') return h - '0';
+        if (h >= 'A' && h <= 'F') return h - 'A' + 10;
+        if (h >= 'a' && h <= 'f') return h - 'a' + 10;
+        return -1;
+      };
+      int hi = hex(in[i + 1]), lo = hex(in[i + 2]);
+      if (hi >= 0 && lo >= 0) { out += (char)((hi << 4) | lo); i += 2; continue; }
+    }
+    out += c;
+  }
+  return out;
+}
+
+static void p4bleParseKv(const String &kv) {
+  int start = 0;
+  while (start < (int)kv.length()) {
+    int amp = kv.indexOf('&', start);
+    if (amp < 0) amp = kv.length();
+    String pair = kv.substring(start, amp);
+    int eq = pair.indexOf('=');
+    if (eq > 0) {
+      String k = p4bleUrlDecode(pair.substring(0, eq));
+      String v = p4bleUrlDecode(pair.substring(eq + 1));
+      k.trim();
+      v.trim();
+      if (k.length()) p4BleInj.add(k, v);
+    }
+    start = amp + 1;
+  }
+}
+
+// Defined below, needed by p4bleInvokeHandler.
+static String p4blePackPage(int code, const String &body);
+
+/**
+ * Execute a web /api handler through the BLE link and return
+ * "<httpStatus> <body>" — identical semantics to the HTTP response.
+ */
+static String p4bleInvokeHandler(const String &rawPath, uint8_t method, const String &kv) {
+  String path = rawPath;
+  if (path.startsWith("/api/")) path = path.substring(5);
+  else if (path.startsWith("/")) path = path.substring(1);
+
+  const P4BleRoute *hit = nullptr;
+  for (size_t i = 0; i < sizeof(P4BLE_ROUTES) / sizeof(P4BLE_ROUTES[0]); ++i) {
+    if (path == P4BLE_ROUTES[i].path && P4BLE_ROUTES[i].method == method) {
+      hit = &P4BLE_ROUTES[i];
+      break;
+    }
+  }
+  if (hit == nullptr) {
+    // Report a GET/POST mismatch distinctly from a truly unknown path.
+    for (size_t i = 0; i < sizeof(P4BLE_ROUTES) / sizeof(P4BLE_ROUTES[0]); ++i) {
+      if (path == P4BLE_ROUTES[i].path) return "405 method-not-allowed";
+    }
+    return "404 not-found";
+  }
+
+  if (p4BleBridgeMutex == nullptr) p4BleBridgeMutex = xSemaphoreCreateMutex();
+  if (p4BleBridgeMutex == nullptr) return "503 busy";
+  if (xSemaphoreTake(p4BleBridgeMutex, pdMS_TO_TICKS(4000)) != pdTRUE) return "503 busy";
+
+  p4BleInj.reset();
+  p4BleInj.active = true;
+  p4bleParseKv(kv);
+  hit->fn();
+  const int code = p4BleInj.code;
+  String body = p4BleInj.body;
+  const bool sent = p4BleInj.sent;
+  p4BleInj.reset();
+
+  xSemaphoreGive(p4BleBridgeMutex);
+  if (!sent) return "500 handler-sent-nothing";
+
+  body.replace("\r", "");
+  body.replace("\n", " ");
+  body.trim();
+  if (body.length() > P4BLE_MAX_BODY) {
+    body = body.substring(0, P4BLE_MAX_BODY);
+    // Mark truncated payloads so clients can detect an incomplete JSON body.
+    body += "…TRUNC";
+  }
+  return p4blePackPage(code, body);
+}
+
+// ---------------------------------------------------------------------------
+// Paged responses.
+// Empirically the BLE link drops fragments when a single response needs more
+// than ~20 notifications (MTU 23 on desktop stacks). So responses are capped at
+// P4BLE_PAGE_BYTES; longer bodies are cached and the client pulls the rest with
+// "PAGE <offset>". With a negotiated larger MTU the page still fits easily.
+// ---------------------------------------------------------------------------
+#define P4BLE_PAGE_BYTES 400
+
+static String p4blePagedBody;
+static int p4blePagedCode = 0;
+
+static void p4bleClearPage() {
+  p4blePagedBody = "";
+  p4blePagedCode = 0;
+}
+
+/** First response fragment: may end with the …MORE marker. */
+static String p4blePackPage(int code, const String &body) {
+  if ((int)body.length() <= P4BLE_PAGE_BYTES) {
+    p4bleClearPage();
+    return String(code) + " " + body;
+  }
+  p4blePagedBody = body;
+  p4blePagedCode = code;
+  return String(code) + " " + body.substring(0, P4BLE_PAGE_BYTES) + "…MORE";
+}
+
+/** Continuation fragment for "PAGE <offset>". */
+static String p4bleNextPage(int offset) {
+  if (p4blePagedCode == 0) return "410 no-page";
+  if (offset < 0) offset = 0;
+  if (offset >= (int)p4blePagedBody.length()) {
+    p4bleClearPage();
+    return "200 ";
+  }
+  int end = offset + P4BLE_PAGE_BYTES;
+  const bool more = end < (int)p4blePagedBody.length();
+  String part = p4blePagedBody.substring(offset, end);
+  String out = String(p4blePagedCode) + " " + part;
+  if (more) out += "…MORE";
+  else p4bleClearPage();
+  return out;
+}
+
 static String p4bleHandleCommand(const String &line) {
   String cmd = line;
   cmd.trim();
   if (cmd.length() == 0) return "ERR empty";
 
-  // Build a compact status line from live runtime state.
+  // ---- Continuation of an oversized response ----
+  if (cmd.startsWith("PAGE ")) {
+    int off = cmd.substring(5).toInt();
+    return p4bleNextPage(off);
+  }
+
+  // ---- HTTP-style dispatch: GET <path> | POST <path> [k=v&k2=v2] ----
+  {
+    int sp1 = cmd.indexOf(' ');
+    String head = (sp1 > 0) ? cmd.substring(0, sp1) : cmd;
+    head.toUpperCase();
+    if (head == "GET" || head == "POST" || head == "SET") {
+      uint8_t method = (head == "GET") ? P4BLE_METHOD_GET : P4BLE_METHOD_POST;
+      String rest = (sp1 > 0) ? cmd.substring(sp1 + 1) : "";
+      rest.trim();
+      if (rest.length() == 0) return "ERR missing path";
+      int sp2 = rest.indexOf(' ');
+      String path = (sp2 > 0) ? rest.substring(0, sp2) : rest;
+      String kv = (sp2 > 0) ? rest.substring(sp2 + 1) : "";
+      // Allow "path?k=v" form as well.
+      int q = path.indexOf('?');
+      if (q >= 0) {
+        if (kv.length() == 0) kv = path.substring(q + 1);
+        path = path.substring(0, q);
+      }
+      return p4bleInvokeHandler(path, method, kv);
+    }
+  }
+
+  // ---- Legacy shorthand commands (kept for compatibility) ----
   if (cmd.equalsIgnoreCase("PING")) {
     return String("OK PONG ") + FW_VERSION;
   }
   if (cmd.equalsIgnoreCase("STATUS")) {
-    bool nagOn = false;
-    portENTER_CRITICAL(&nagCfgMux);
-    nagOn = nagCfg.enabled;
-    portEXIT_CRITICAL(&nagCfgMux);
-    String s = "OK {\"fw\":\"";
-    s += FW_VERSION;
-    s += "\",\"nag\":";
-    s += (nagOn ? "1" : "0");
-    s += ",\"preheat\":";
-    s += (preheatEnabled ? "1" : "0");
-    s += ",\"ble\":";
-    s += (p4bleClientConnected ? "1" : "0");
-    s += "}";
-    return s;
+    return p4bleInvokeHandler("features/status", P4BLE_METHOD_GET, "");
   }
 
   // "<KEY> <0|1>" style toggles that map onto runtime setters.
@@ -125,8 +376,24 @@ static String p4bleHandleCommand(const String &line) {
 static void p4bleSendResponse(const String &msg) {
   if (p4bleRspChar == nullptr) return;
   String out = msg + "\n";
-  p4bleRspChar->setValue((uint8_t *)out.c_str(), out.length());
-  p4bleRspChar->notify();
+  // The BLE stack truncates notify payloads to (MTU-3) bytes instead of
+  // splitting them, so a long JSON response would silently lose data. Chunk it
+  // ourselves and let the client reassemble until the trailing newline.
+  size_t chunk = 20;  // safe floor for the default MTU 23
+  if (p4bleServer != nullptr && p4bleConnId != 0xFFFF) {
+    uint16_t mtu = p4bleServer->getPeerMTU(p4bleConnId);
+    if (mtu > 3) chunk = (size_t)(mtu - 3);
+  }
+  for (size_t i = 0; i < out.length(); i += chunk) {
+    size_t len = out.length() - i;
+    if (len > chunk) len = chunk;
+    p4bleRspChar->setValue((uint8_t *)out.c_str() + i, len);
+    p4bleRspChar->notify();
+    // The controller needs a real gap between notifications: pushing fragments
+    // back-to-back makes the stack coalesce/reuse the value buffer and corrupts
+    // the stream (duplicated or partially lost fragments).
+    delay(60);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -163,7 +430,8 @@ static void p4bleEnsureWorker() {
     p4bleCmdQueue = xQueueCreate(P4BLE_QUEUE_LEN, sizeof(P4BleCmd));
   }
   if (p4bleWorkerHandle == nullptr && p4bleCmdQueue != nullptr) {
-    xTaskCreatePinnedToCore(p4bleWorkerTask, "p4bleWk", 8192, nullptr, 2,
+    // Large enough to run any /api handler (JSON assembly + NVS writes).
+    xTaskCreatePinnedToCore(p4bleWorkerTask, "p4bleWk", 12288, nullptr, 2,
                             &p4bleWorkerHandle, 0);
   }
 }
@@ -171,6 +439,7 @@ static void p4bleEnsureWorker() {
 class P4BleServerCallbacks : public BLEServerCallbacks {
   void onConnect(BLEServer *srv) override {
     p4bleClientConnected = true;
+    p4bleConnId = (srv != nullptr) ? srv->getConnId() : 0xFFFF;
     // Clear any stale response value so a new client's first notify/read does
     // not see the previous session's leftover payload.
     if (p4bleRspChar != nullptr) {
@@ -180,6 +449,7 @@ class P4BleServerCallbacks : public BLEServerCallbacks {
   }
   void onDisconnect(BLEServer *srv) override {
     p4bleClientConnected = false;
+    p4bleConnId = 0xFFFF;
     Serial.println("[P4BLE] client disconnected");
     if (srv != nullptr) srv->startAdvertising();
   }
@@ -220,6 +490,9 @@ static bool p4bleGattStart(const char *name) {
     p4bleDeviceName[sizeof(p4bleDeviceName) - 1] = '\0';
   }
   p4bleEnsureWorker();
+
+  // Raise the preferred MTU so long JSON responses need fewer fragments.
+  BLEDevice::setMTU(517);
   if (!BLEDevice::getInitialized()) {
     // Never init BLE here: on ESP32-P4 the C6 radio is shared with the Wi-Fi AP
     // via ESP-Hosted, and initializing from this path while the AP is live can
@@ -242,9 +515,12 @@ static bool p4bleGattStart(const char *name) {
     return false;
   }
 
+  // WRITE only (no WRITE_NR): a characteristics that exposes both makes some
+  // clients/stacks deliver a single write twice, which duplicated commands in
+  // the worker queue and shifted every response by one.
   p4bleReqChar = svc->createCharacteristic(
       P4BLE_REQ_CHAR_UUID,
-      BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_WRITE_NR);
+      BLECharacteristic::PROPERTY_WRITE);
   p4bleReqChar->setCallbacks(&p4bleReqCb);
 
   p4bleRspChar = svc->createCharacteristic(

@@ -171,4 +171,6 @@ static inline uint32_t canRxTotal() {
 
 
 // Web server instance is shared by the web API module and a few feature status helpers.
-static WebServer server(80);
+// Typed as P4BleWebServer (see p4_ble_web_bridge.h) so the BLE control channel
+// can execute the same handlers with injected args and captured responses.
+static P4BleWebServer server(80);

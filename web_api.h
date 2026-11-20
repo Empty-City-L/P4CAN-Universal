@@ -6703,8 +6703,17 @@ static void webTask(void *arg) {
   }
   server.begin();
 
+  // One handler at a time: the BLE bridge also enters handlers with this lock.
+  if (p4BleBridgeMutex == nullptr) {
+    p4BleBridgeMutex = xSemaphoreCreateMutex();
+  }
+
   for (;;) {
-    server.handleClient();
+    if (p4BleBridgeMutex == nullptr ||
+        xSemaphoreTake(p4BleBridgeMutex, pdMS_TO_TICKS(2)) == pdTRUE) {
+      server.handleClient();
+      if (p4BleBridgeMutex != nullptr) xSemaphoreGive(p4BleBridgeMutex);
+    }
     p4R79TimingDriverPoll();
     researchCaptureService();
     preheatSettingsService();

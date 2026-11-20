@@ -91,6 +91,53 @@ setup()
 
 默认 Just Works 开放连接。BLE 通道只在设备 AP 启动后可发现，暴露面与 HTTP 面板一致。
 
+## 蓝牙能力：与 Wi-Fi 等价（v3.35.3 全功能版）
+
+**关键设计**：蓝牙不再是一组手写命令，而是**执行与网页完全相同的 HTTP handler**。
+
+做法（`p4_ble_web_bridge.h`）：用一个继承 `WebServer` 的代理类替换全局 `server`，
+重写 `arg()/hasArg()/args()/argName()/send()`：
+
+- 蓝牙命令执行时，把参数注入代理 → handler 照常读取 → 响应被截获而不是写 socket
+- 无蓝牙请求时，所有方法原样委托基类，HTTP 行为字节级不变
+
+因此**校验、NVS 持久化、返回 JSON、错误码全部与 Wi-Fi 一致**，零重复逻辑。
+
+### 命令协议
+
+| 命令 | 说明 |
+|---|---|
+| `GET <path>` | 读取，如 `GET nag/stats` |
+| `POST <path> k=v&k2=v2` | 写入，如 `POST nag/update enabled=1` |
+| `PAGE <offset>` | 续拉超大响应的后续分片 |
+
+`<path>` 即 `/api/` 之后的部分，支持 106 个接口（OTA/文件下载/Wi-Fi 配置除外）。
+
+### 分包与分页
+
+实测：单次响应超过约 20 个通知分片时，桌面 BLE 栈会丢片。因此：
+
+- 响应按 `MTU-3` 切片，片间隔 60ms
+- 响应超过 400 字节 → 首段末尾带 `…MORE`，客户端用 `PAGE <offset>` 续拉
+- 单响应上限 4096 字节，超出截断并标 `…TRUNC`
+- 小程序端自动续拉并拼接到完整 JSON
+
+### 实测结果
+
+| 接口 | 大小 | 分页 | 结果 |
+|---|---|---|---|
+| `features/status` | 393 B | 1 | JSON 完整 |
+| `fsd/stats` | 227 B | 1 | JSON 完整 |
+| `ulc/stats` | 1717 B | 5 | JSON 完整 |
+| `nag/stats` | 2215 B | 6 | JSON 完整 |
+| `preheat/stats` | 2242 B | 6 | JSON 完整 |
+| `POST nag/update enabled=1` | — | — | **设备状态真实改变**（Web 侧核验 True） |
+
+### 并发安全
+
+BLE worker 与 webTask 共用 `p4BleBridgeMutex`，保证 handler 不会并发执行、
+配置写入不会与网页请求交错。
+
 ## 编译
 
 原厂要求 **Arduino-ESP32 core 3.3.12**（3.3.8 的 TWAI HAL 与 `p4_twai_driver.c` 不兼容）。

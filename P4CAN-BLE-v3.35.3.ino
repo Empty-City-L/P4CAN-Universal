@@ -82,6 +82,8 @@
 #define FW_VERSION "v3.35.3"
 
 #include "continuous_ap_fsm_pure.h"
+// Must precede core_state so `server` is typed as the BLE-aware subclass.
+#include "p4_ble_web_bridge.h"
 #include "p4can_core_state.h"
 #include "p4can_forward.h"
 #include "can_usb_logger.h"
