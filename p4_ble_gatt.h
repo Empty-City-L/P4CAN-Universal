@@ -176,6 +176,39 @@ struct P4BleRoute {
 };
 
 static const P4BleRoute P4BLE_ROUTES[] = {
+  // ---- Full-feature additions (2026-11-20): pages that were blank over BLE
+  // because their endpoints were missing from this table. Large *.csv exports
+  // stay Wi-Fi-only on purpose (multi-MB responses would take minutes).
+  { "das/stats", P4BLE_METHOD_GET, httpDasTelemetryStats },
+  { "lab/driver-window/stats", P4BLE_METHOD_GET, httpDriverWindowLabStats },
+  { "lab/driver-window/open", P4BLE_METHOD_POST, httpDriverWindowLabOpen },
+  { "lab/summon-heartbeat/stats", P4BLE_METHOD_GET, httpSummonHeartbeatOverrideStats },
+  { "lab/summon-heartbeat/update", P4BLE_METHOD_POST, httpSummonHeartbeatOverrideUpdate },
+  { "ota/status", P4BLE_METHOD_GET, httpOtaStatus },
+  { "r79/timing/status", P4BLE_METHOD_GET, httpP4R79TimingStatus },
+  { "r79/timing/start", P4BLE_METHOD_POST, httpP4R79TimingStart },
+  { "r79/timing/stop", P4BLE_METHOD_POST, httpP4R79TimingStop },
+  { "researchcapture/config", P4BLE_METHOD_POST, httpResearchCaptureConfig },
+  { "researchcapture/labels", P4BLE_METHOD_POST, httpResearchCaptureLabels },
+  { "researchcapture/mode", P4BLE_METHOD_POST, httpResearchCaptureMode },
+  { "researchcapture/reset", P4BLE_METHOD_POST, httpResearchCaptureReset },
+  { "researchcapture/start", P4BLE_METHOD_POST, httpResearchCaptureStart },
+  { "s3xy/scan", P4BLE_METHOD_POST, httpS3xyScan },
+  { "s3xy/pair", P4BLE_METHOD_POST, httpS3xyPair },
+  { "s3xy/clear", P4BLE_METHOD_POST, httpS3xyClear },
+  { "s3xy/reset-all", P4BLE_METHOD_POST, httpS3xyResetAllBluetooth },
+  { "s3xy/device/connect", P4BLE_METHOD_POST, httpS3xyDeviceConnect },
+  { "s3xy/device/disconnect", P4BLE_METHOD_POST, httpS3xyDeviceDisconnect },
+  { "s3xy/device/forget", P4BLE_METHOD_POST, httpS3xyDeviceForget },
+  { "s3xy/device/handshake", P4BLE_METHOD_POST, httpS3xyDeviceHandshake },
+  { "s3xy/device/rename", P4BLE_METHOD_POST, httpS3xyDeviceRename },
+  { "s3xy/device/auto", P4BLE_METHOD_POST, httpS3xyDeviceAuto },
+  { "s3xy/device/action", P4BLE_METHOD_POST, httpS3xyDeviceAction },
+  { "system/can-errors.json", P4BLE_METHOD_GET, httpCanErrorsJson },
+  { "system/factory-reset", P4BLE_METHOD_POST, httpFactoryReset },
+  { "system/reset-nvs-keep-ble", P4BLE_METHOD_POST, httpResetNvsPreserveS3xyBle },
+  { "wifi/status", P4BLE_METHOD_GET, httpWifiStatus },
+  { "wifi/apply", P4BLE_METHOD_POST, httpWifiApply },
   { "profile/status", P4BLE_METHOD_GET, httpProfileStatus },
   { "profile/select", P4BLE_METHOD_POST, httpProfileSelect },
   { "system/stats", P4BLE_METHOD_GET, httpSystemStats },
@@ -303,7 +336,10 @@ static String p4blePackPage(int code, const String &body);
  * Execute a web /api handler through the BLE link and return
  * "<httpStatus> <body>" — identical semantics to the HTTP response.
  */
-static String p4bleInvokeHandler(const String &rawPath, uint8_t method, const String &kv) {
+// Raw variant: returns the full (unpaged) handler body. Used by the snapshot
+// aggregator, which packs all sub-responses itself.
+static bool p4bleInvokeHandlerRaw(const String &rawPath, uint8_t method,
+                                  const String &kv, int &codeOut, String &bodyOut) {
   String path = rawPath;
   if (path.startsWith("/api/")) path = path.substring(5);
   else if (path.startsWith("/")) path = path.substring(1);
@@ -316,16 +352,12 @@ static String p4bleInvokeHandler(const String &rawPath, uint8_t method, const St
     }
   }
   if (hit == nullptr) {
-    // Report a GET/POST mismatch distinctly from a truly unknown path.
-    for (size_t i = 0; i < sizeof(P4BLE_ROUTES) / sizeof(P4BLE_ROUTES[0]); ++i) {
-      if (path == P4BLE_ROUTES[i].path) return "405 method-not-allowed";
-    }
-    return "404 not-found";
+    return false;
   }
 
   if (p4BleBridgeMutex == nullptr) p4BleBridgeMutex = xSemaphoreCreateMutex();
-  if (p4BleBridgeMutex == nullptr) return "503 busy";
-  if (xSemaphoreTake(p4BleBridgeMutex, pdMS_TO_TICKS(4000)) != pdTRUE) return "503 busy";
+  if (p4BleBridgeMutex == nullptr) return false;
+  if (xSemaphoreTake(p4BleBridgeMutex, pdMS_TO_TICKS(4000)) != pdTRUE) return false;
 
   p4BleInj.reset();
   p4BleInj.active = true;
@@ -337,15 +369,56 @@ static String p4bleInvokeHandler(const String &rawPath, uint8_t method, const St
   p4BleInj.reset();
 
   xSemaphoreGive(p4BleBridgeMutex);
-  if (!sent) return "500 handler-sent-nothing";
+  if (!sent) return false;
 
   body.replace("\r", "");
   body.replace("\n", " ");
   body.trim();
   if (body.length() > P4BLE_MAX_BODY) {
     body = body.substring(0, P4BLE_MAX_BODY);
-    // Mark truncated payloads so clients can detect an incomplete JSON body.
     body += "…TRUNC";
+  }
+  codeOut = code;
+  bodyOut = body;
+  return true;
+}
+
+// Aggregated home-page state for slow links: one fetch instead of six.
+static String p4bleBuildSnapshot() {
+  const char *items[][2] = {
+    {"profile", "profile/status"}, {"nag", "nag/stats"},
+    {"features", "features/status"}, {"r79", "r79/stats"},
+    {"s3xy", "s3xy/stats"}, {"blinkA", "blinkA/stats"},
+  };
+  String out = "{";
+  bool first = true;
+  for (size_t i = 0; i < sizeof(items) / sizeof(items[0]); ++i) {
+    int code = 0; String body;
+    const bool ok = p4bleInvokeHandlerRaw(items[i][1], P4BLE_METHOD_GET, "", code, body);
+    if (!first) out += ",";
+    first = false;
+    out += String("\"") + items[i][0] + "\":";
+    // Only a JSON object is splice-safe; error text would corrupt the snapshot.
+    out += (ok && body.length() > 0 && body[0] == '{') ? body : "{}";
+  }
+  out += "}";
+  if (out.length() > P4BLE_MAX_BODY) {
+    out = out.substring(0, P4BLE_MAX_BODY) + "…TRUNC";
+  }
+  return p4blePackPage(200, out);
+}
+
+static String p4bleInvokeHandler(const String &rawPath, uint8_t method, const String &kv) {
+  int code = 0; String body;
+  if (!p4bleInvokeHandlerRaw(rawPath, method, kv, code, body)) {
+    // Report a GET/POST mismatch distinctly from a truly unknown path.
+    String path = rawPath;
+    if (path.startsWith("/api/")) path = path.substring(5);
+    else if (path.startsWith("/")) path = path.substring(1);
+    for (size_t i = 0; i < sizeof(P4BLE_ROUTES) / sizeof(P4BLE_ROUTES[0]); ++i) {
+      if (path == P4BLE_ROUTES[i].path) return "405 method-not-allowed";
+    }
+    return "404 not-found";
   }
   return p4blePackPage(code, body);
 }
@@ -357,7 +430,7 @@ static String p4bleInvokeHandler(const String &rawPath, uint8_t method, const St
 // P4BLE_PAGE_BYTES; longer bodies are cached and the client pulls the rest with
 // "PAGE <offset>". With a negotiated larger MTU the page still fits easily.
 // ---------------------------------------------------------------------------
-#define P4BLE_PAGE_BYTES 400
+#define P4BLE_PAGE_BYTES 800
 
 static String p4blePagedBody;
 static int p4blePagedCode = 0;
@@ -427,6 +500,10 @@ static String p4bleHandleCommand(const String &line) {
         if (kv.length() == 0) kv = path.substring(q + 1);
         path = path.substring(0, q);
       }
+      // Aggregated home state: one round-trip for slow links (BLE).
+      if (method == P4BLE_METHOD_GET && (path == "snapshot" || path == "api/snapshot")) {
+        return p4bleBuildSnapshot();
+      }
       return p4bleInvokeHandler(path, method, kv);
     }
   }
@@ -492,7 +569,7 @@ static void p4bleSendResponse(const String &msg) {
     // The controller needs a real gap between notifications: pushing fragments
     // back-to-back makes the stack coalesce/reuse the value buffer and corrupts
     // the stream (duplicated or partially lost fragments).
-    delay(60);
+    delay(25);
   }
 }
 
