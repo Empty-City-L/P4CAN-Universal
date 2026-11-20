@@ -569,7 +569,7 @@ static void p4bleSendResponse(const String &msg) {
     // The controller needs a real gap between notifications: pushing fragments
     // back-to-back makes the stack coalesce/reuse the value buffer and corrupts
     // the stream (duplicated or partially lost fragments).
-    delay(25);
+    delay(10);
   }
 }
 
