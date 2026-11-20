@@ -342,6 +342,12 @@ static bool canMaintenanceActive();
 static bool prepareCanForMaintenance();
 static void restartP4CanSafely();
 
+// Park / summon bit owners. Defined in park_summon_tx.h (included after this
+// header) and called from the existing 0x3FD mux0/mux1 composers so that a
+// single replaced frame per stock frame carries every owner's bits.
+static bool parkSummonPatchMux0Bits(uint8_t *data);
+static bool parkSummonPatchMux1Bits(uint8_t *data);
+
 static inline bool continuousApOwnsInputRoute(ContApRoute route);
 
 static inline bool continuousApValidateNagCanA(struct CanFrame *out,void *arg);

@@ -22,6 +22,12 @@
   `/api/wifi/status` exposes the recovery stage/attempts/note and `/api/wifi/recover` retries on demand.
 - `tools/build_dashboard.py` now accepts `--source`/`--header` so the zh-CN dashboard can be embedded
   directly; `index_html.h` regenerated from `zh-CN/dashboard_source.zh-CN.html`.
+- Park/summon hardening: settings load from NVS at boot; a null-island goal (0,0) is refused; park bits are
+  composed into the single 0x3FD mux0/mux1 replacement frame instead of racing R79/FSD/TLSSC; mux1 bit47 is
+  set-only (R79 owns it); mux0 bit46 yields to the FSD panel; 0x238 patch rejections are counted; UDS is
+  blocked while a summon goal is armed.
+- Park command enums added: `0x293 UI_autoParkRequest` and `0x3F8 UI_selfParkRequest` (4-bit request,
+  rebuilt from the newest stock copy), plus 0x3DF `UI_selfParkState` and 0x399 DAS park/summon flags decoded.
 - No CAN, NAG, R79, SmartShift or TLSSC behaviour changed: park/summon is additive and gated.
 
 # P4-CAN Universal v3.35.3 (BLE Control Channel) — 2026-11-20

@@ -75,9 +75,11 @@ static esp_err_t fsdSettingsTransmit(const twai_message_t &stock, const twai_mes
   const bool transport=!canTxAdministrativeHold && !canUsbPassive() && p4CanAllRunning() && epoch!=0u && epoch==canTxBarrierState.epoch && (uint32_t)((uint32_t)millis()-receivedMs)<=100u && twaiNonSummonAdmissionOpen();
   const bool tlsscAllowed=transport && tlssc && twaiReady && canTxBarrierAllowsMaskedPure(canTxBarrierState,epoch,CAN_TX_FRESH_BOTH);
   twai_message_t out=tlsscAllowed?proposed:stock;
+  // Park/FSD UI bits ride the same composed MUX0 copy: one replacement frame.
+  const bool parkMux0 = transport && parkSummonPatchMux0Bits(out.data);
   const bool fsd=transport && fsdSettingsPatch(p4CanBusB(),out.data);
   esp_err_t err=ESP_ERR_INVALID_STATE;
-  if(tlsscAllowed || fsd) { err=p4CanSendB(&out,0);canBTraceRecordTx(&out,err);if(fsd) fsdSettingsRecord(err); }
+  if(tlsscAllowed || fsd || parkMux0) { err=p4CanSendB(&out,0);canBTraceRecordTx(&out,err);if(fsd) fsdSettingsRecord(err); }
   xSemaphoreGive(canTxBarrierMutex);
   return tlssc && !tlsscAllowed ? ESP_ERR_INVALID_STATE : err;
 }

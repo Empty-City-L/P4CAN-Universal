@@ -17,9 +17,11 @@ RATE_MIN, RATE_MAX = 1, 20
 DEADLINE_MIN, DEADLINE_MAX, DEADLINE_DFLT = 500, 10000, 2500
 
 fails = []
+checks = [0]
 
 
 def check(cond, msg):
+    checks[0] += 1
     if not cond:
         fails.append(msg)
 
@@ -160,9 +162,67 @@ check(LAT_LIMIT_E6 <= (1 << 27) - 1, "lat upper bound fits")
 check(-LON_LIMIT_E6 >= -(1 << 28), "lon range fits the 29-bit signed field")
 check(LON_LIMIT_E6 <= (1 << 28) - 1, "lon upper bound fits")
 
+
+# ---- park request enum (4 bit at 28) --------------------------------------
+def apply_request(data, request):
+    if request > 12:
+        return None
+    d = bytearray(data)
+    for i in range(4):
+        set_bit(d, 28 + i, (request >> i) & 1)
+    return bytes(d)
+
+base293 = bytes(8)
+got = apply_request(base293, 12)          # BEGIN_PARKING
+check(read_bits(got, 28, 4) == 12, "autoParkRequest BEGIN_PARKING encodes")
+got = apply_request(base293, 1)           # PARK_LEFT_PARALLEL
+check(read_bits(got, 28, 4) == 1, "autoParkRequest left parallel encodes")
+check(apply_request(base293, 13) is None, "request 13 rejected")
+check(apply_request(base293, 15) is None, "SNA 15 rejected")
+# non-request bits must survive
+seed = bytes([0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08])
+got = apply_request(seed, 9)
+check(got[:3] == seed[:3] and got[4:] == seed[4:], "request write leaves other fields intact")
+
+# ---- mux1 ownership: bit47 is set-only (R79 owns it) ----------------------
+def patch_mux1(data, factory_summon, autopark, hardcore):
+    if (data[0] & 0x07) != 1:
+        return None
+    d = bytearray(data)
+    set_bit(d, 39, factory_summon)
+    if autopark:
+        set_bit(d, 51, True)
+    if hardcore:
+        set_bit(d, 47, True)
+    return bytes(d)
+
+mux1 = bytes([0x01, 0, 0, 0, 0, 0x80, 0, 0])   # bit47 already set by R79
+out = patch_mux1(mux1, False, False, False)
+check((out[5] >> 7) & 1 == 1, "patch never clears bit47 that R79 set")
+out = patch_mux1(mux1, True, True, True)
+check((out[4] >> 7) & 1 == 1, "bit39 factory summon set")
+check((out[6] >> 3) & 1 == 1, "bit51 autopark set")
+
+# ---- mux0 ownership: FSD owns bit46 --------------------------------------
+def patch_mux0(data, fsd_enable, fsd_has, autosteer, fsd_owns46):
+    if (data[0] & 0x07) != 0:
+        return None
+    d = bytearray(data)
+    if not fsd_owns46:
+        set_bit(d, 46, fsd_enable)
+    set_bit(d, 47, fsd_has)
+    set_bit(d, 48, autosteer)
+    return bytes(d)
+
+mux0 = bytes(8)
+out = patch_mux0(mux0, True, False, False, True)
+check((out[5] >> 6) & 1 == 0, "bit46 untouched while FSD owns it")
+out = patch_mux0(mux0, True, False, False, False)
+check((out[5] >> 6) & 1 == 1, "bit46 written when FSD is off")
+
 if fails:
     print("park_summon_tx: %d FAILURES" % len(fails))
     for f in fails:
         print("  -", f)
     sys.exit(1)
-print("park_summon_tx: all %d checks passed" % (len(cases) * 4 + 16))
+print("park_summon_tx: all %d checks passed" % checks[0])

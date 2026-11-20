@@ -255,6 +255,7 @@ void setup() {
   }
 
   (void)p4CanGpioLoadAtBoot();
+  parkSummonEnsureLoaded();   // NVS-backed park/summon settings
 
   canTxBarrierMutex = xSemaphoreCreateMutex();
   if (!canTxBarrierMutex) {

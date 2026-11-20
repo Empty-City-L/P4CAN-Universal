@@ -55,6 +55,23 @@ struct ParkRxSnapshot {
   // 0x286 DI_locStatus (PARTY...err VEH id 646; panic bit inside)
   bool     diSummonPanic;
   uint32_t diLastMs;
+
+  // 0x3DF UI_status2: UI_selfParkState (8 bit state machine, 255 = SNA)
+  uint8_t  selfParkState;
+  uint32_t selfParkFrames;
+  uint32_t selfParkLastMs;
+
+  // 0x399 AutopilotStatus: DAS-side parking / summon flags
+  bool     dasAutoparkReady;      // bit 24
+  bool     dasAutoParked;         // bit 25
+  bool     dasAutoparkWaitingBrake;// bit 26
+  bool     dasSummonFwdLeash;     // bit 28
+  bool     dasSummonRvsLeash;     // bit 29
+  bool     dasSummonObstacle;     // bit 14
+  bool     dasSummonClearedGate;  // bit 15
+  bool     dasSummonAvailable;    // bit 51
+  uint32_t dasAutoparkFrames;
+  uint32_t dasAutoparkLastMs;
 };
 
 static ParkRxSnapshot parkRxSnap = {};
@@ -133,6 +150,33 @@ static void parkRxObserveDiLoc(const uint8_t *data, uint8_t dlc) {
   portENTER_CRITICAL(&parkRxMux);
   parkRxSnap.diSummonPanic = true;
   parkRxSnap.diLastMs = millis();
+  portEXIT_CRITICAL(&parkRxMux);
+}
+
+// 0x3DF UI_status2: UI_selfParkState lives in bits 48..55.
+static void parkRxObserveSelfParkState(const uint8_t *data, uint8_t dlc) {
+  if (dlc < 8) return;
+  portENTER_CRITICAL(&parkRxMux);
+  parkRxSnap.selfParkState   = (uint8_t)parkRxReadBits(data, dlc, 48, 8);
+  parkRxSnap.selfParkFrames++;
+  parkRxSnap.selfParkLastMs  = millis();
+  portEXIT_CRITICAL(&parkRxMux);
+}
+
+// 0x399 AutopilotStatus: DAS parking / summon flags.
+static void parkRxObserveDasPark(const uint8_t *data, uint8_t dlc) {
+  if (dlc < 7) return;
+  portENTER_CRITICAL(&parkRxMux);
+  parkRxSnap.dasSummonObstacle      = parkRxReadBits(data, dlc, 14, 1) != 0;
+  parkRxSnap.dasSummonClearedGate   = parkRxReadBits(data, dlc, 15, 1) != 0;
+  parkRxSnap.dasAutoparkReady       = parkRxReadBits(data, dlc, 24, 1) != 0;
+  parkRxSnap.dasAutoParked          = parkRxReadBits(data, dlc, 25, 1) != 0;
+  parkRxSnap.dasAutoparkWaitingBrake= parkRxReadBits(data, dlc, 26, 1) != 0;
+  parkRxSnap.dasSummonFwdLeash      = parkRxReadBits(data, dlc, 28, 1) != 0;
+  parkRxSnap.dasSummonRvsLeash      = parkRxReadBits(data, dlc, 29, 1) != 0;
+  if (dlc >= 7) parkRxSnap.dasSummonAvailable = parkRxReadBits(data, dlc, 51, 1) != 0;
+  parkRxSnap.dasAutoparkFrames++;
+  parkRxSnap.dasAutoparkLastMs      = millis();
   portEXIT_CRITICAL(&parkRxMux);
 }
 

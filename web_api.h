@@ -4153,6 +4153,22 @@ static String parkSummonStatusJson() {
   jw.u32("factoryTxFail", st.factoryTxFail);
   jw.u32("udsTxOk", st.udsTxOk);
   jw.u32("udsTxFail", st.udsTxFail);
+  jw.u32("autoParkRequest", cfg.autoParkRequest);
+  jw.u32("selfParkRequest", cfg.selfParkRequest);
+  jw.u32("parkReqTxOk", st.parkReqTxOk);
+  jw.u32("parkReqTxFail", st.parkReqTxFail);
+  jw.u32("patch238Rejected", st.patch238Rejected);
+  jw.u32("selfParkState", rx.selfParkState);
+  jw.u32("selfParkAgeMs", rx.selfParkFrames ? (uint32_t)(now - rx.selfParkLastMs) : 999999UL);
+  jw.boolean("dasAutoparkReady", rx.dasAutoparkReady);
+  jw.boolean("dasAutoParked", rx.dasAutoParked);
+  jw.boolean("dasAutoparkWaitingBrake", rx.dasAutoparkWaitingBrake);
+  jw.boolean("dasSummonAvailable", rx.dasSummonAvailable);
+  jw.boolean("dasSummonFwdLeash", rx.dasSummonFwdLeash);
+  jw.boolean("dasSummonRvsLeash", rx.dasSummonRvsLeash);
+  jw.boolean("dasSummonObstacle", rx.dasSummonObstacle);
+  jw.boolean("dasSummonClearedGate", rx.dasSummonClearedGate);
+  jw.u32("dasParkAgeMs", rx.dasAutoparkFrames ? (uint32_t)(now - rx.dasAutoparkLastMs) : 999999UL);
   jw.string("gate", parkSummonGateName(gate));
   jw.u32("gateCode", gate);
   const uint8_t armGate = parkSummonArmGate(now);
@@ -4306,6 +4322,30 @@ static void httpParkControlUpdate() {
     }
     cfg.autosteerM0 = v;
   }
+  if (server.hasArg("autoParkRequest")) {
+    const long req = server.arg("autoParkRequest").toInt();
+    if (req < 0 || req > 12) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"autoParkRequest must be 0..12\"}");
+      return;
+    }
+    if ((uint8_t)req != 0u && !cfg.enabled) {
+      server.send(409, "application/json", "{\"ok\":false,\"error\":\"master arm disabled\"}");
+      return;
+    }
+    cfg.autoParkRequest = (uint8_t)req;
+  }
+  if (server.hasArg("selfParkRequest")) {
+    const long req = server.arg("selfParkRequest").toInt();
+    if (req < 0 || req > 12) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"selfParkRequest must be 0..12\"}");
+      return;
+    }
+    if ((uint8_t)req != 0u && !cfg.enabled) {
+      server.send(409, "application/json", "{\"ok\":false,\"error\":\"master arm disabled\"}");
+      return;
+    }
+    cfg.selfParkRequest = (uint8_t)req;
+  }
   int32_t e6 = 0;
   if (server.hasArg("lat")) {
     if (!parkSummonParseDegrees("lat", -P4PS_LAT_LIMIT_E6, P4PS_LAT_LIMIT_E6, e6)) {
@@ -4330,6 +4370,10 @@ static void httpParkControlUpdate() {
     cfg.orientDeciDeg = parkSummonOrientSanitizePure((int32_t)llround(deg * 10.0));
   }
 
+  if (!prevGoalActive && cfg.goalActive && cfg.latE6 == 0 && cfg.lonE6 == 0) {
+    server.send(409, "application/json", "{\"ok\":false,\"error\":\"set a goal before enabling goal transmission\"}");
+    return;
+  }
   const bool saved = parkSummonApplyConfig(cfg);
   if (cfg.enabled && cfg.goalActive) parkSummonArmNow();
   String json = parkSummonStatusJson();
@@ -4397,7 +4441,17 @@ static void httpParkSummonAction() {
     cfg.orientDeciDeg = parkSummonOrientSanitizePure((int32_t)llround(deg * 10.0));
   }
 
-  if (action != "keepalive") cfg.goalActive = true;
+  if (action != "keepalive") {
+    if (cfg.latE6 == 0 && cfg.lonE6 == 0) {
+      server.send(409, "application/json", "{\"ok\":false,\"error\":\"goal latitude/longitude required\"}");
+      return;
+    }
+    cfg.goalActive = true;
+  }
+  if (action == "keepalive" && cfg.latE6 == 0 && cfg.lonE6 == 0) {
+    server.send(409, "application/json", "{\"ok\":false,\"error\":\"no goal armed\"}");
+    return;
+  }
   const bool saved = parkSummonApplyConfig(cfg);
   parkSummonArmNow();
   String json = parkSummonStatusJson();
@@ -4417,6 +4471,10 @@ static void httpParkUds() {
   parkSummonSnapshot(cfg, st);
   if (!cfg.enabled) {
     server.send(409, "application/json", "{\"ok\":false,\"error\":\"master arm disabled\"}");
+    return;
+  }
+  if (cfg.goalActive) {
+    server.send(409, "application/json", "{\"ok\":false,\"error\":\"stop the summon session before sending UDS\"}");
     return;
   }
   if (!server.hasArg("data") || !server.hasArg("confirm") || server.arg("confirm") != "1") {

@@ -744,6 +744,7 @@ static void canTaskTwai(void* arg) {
         driverMonitorCaptureObserve(DRIVER_MONITOR_BUS_B, (uint16_t)f.identifier, f.data_length_code, f.data);
         switch (f.identifier) {
         case UI_CHASSIS_CONTROL_ID:
+          if (f.data_length_code >= 8) parkSummonObserveStock293(f.data, f.data_length_code);
           uiAutoLaneChangeObserveAndInjectCanB(f);
           break;
         case UI_POWERTRAIN_ID:
@@ -787,6 +788,7 @@ static void canTaskTwai(void* arg) {
             (void)nagProcessTsl9Twai399(f);
             handle921(f.data, f.data_length_code);
           }
+          if (f.data_length_code >= 7) parkRxObserveDasPark(f.data, f.data_length_code);
           break;
         // ---- PARK / summon read-only monitor (talas9 layout, display only) ----
         case 542:   // 0x21E PARK_pscStatus (CH bus)
@@ -799,12 +801,15 @@ static void canTaskTwai(void* arg) {
           if (f.data_length_code >= 3) parkRxObserveApbStatus(f.data, f.data_length_code);
           break;
         // Model YL/public-DBC reference: UI_driverAssistMapData road context.
+        case 0x3DF:   // UI_status2: UI_selfParkState (DAS park state machine)
+          if (f.data_length_code >= 8) parkRxObserveSelfParkState(f.data, f.data_length_code);
+          break;
         case 0x238: {
           if (f.data_length_code >= 5) handleRoadContext238(f.data, f.data_length_code);
           // Compose: patch the autopark bits first, let the country override
           // layer add its own changes on top, and transmit at most once.
           twai_message_t composed238 = f;
-          const bool parkPatched238 = parkSummonPatch238(composed238);
+          const bool parkPatched238 = parkSummonPatch238Counted(composed238);
           const uint32_t countryTxBefore = countryOverrideTxOk + countryOverrideTxFail;
           countryOverrideObserve238CanB(composed238, countryRxEpoch);
           const uint32_t countryTxAfter = countryOverrideTxOk + countryOverrideTxFail;
@@ -819,6 +824,7 @@ static void canTaskTwai(void* arg) {
         // 1016 (SPR) is read on CAN B for both models.
         case DRIVER_ASSIST_ID:
           // Always retain stock telemetry before applying the production/research overlay.
+          if (f.data_length_code >= 8) parkSummonObserveStock3F8(f.data, f.data_length_code);
           handle1016(f.data, f.data_length_code);
           lab3f8FrameRxMs = stockRxMs;
           lab3f8FrameRxEpoch = countryRxEpoch;
@@ -831,14 +837,14 @@ static void canTaskTwai(void* arg) {
               r79LabObserve3fdMux1(f.data, f.data_length_code);
               const bool ulcCloneClaimed = !mux1StockClaimed && injectUlcSnooze3fdMux1(f);
               visionControlObserveStock(f, countryRxEpoch, mux1StockClaimed || ulcCloneClaimed, stockRxMs);
-              // Autopark / summon UI bits ride the same mux1 echo; skip when a
-              // previous stage already replaced this stock frame.
+              // Autopark / summon bits normally ride R79's replacement of this
+              // frame (parkSummonPatchMux1Bits). This call only covers the case
+              // where R79 is inactive and nothing else replaced the frame.
               parkSummonObserve3fdMux1(f, mux1StockClaimed || ulcCloneClaimed);
             } else if (mux == 0) {
+              // TLSSC + FSD + park mux0 bits are composed into ONE replacement
+              // frame inside fsdSettingsTransmit(); no second echo here.
               injectTLSSC(f);
-              // FSD / autosteer mux0 bits; skipped while TLSSC already echoed
-              // this stock frame (one replacement per frame).
-              parkSummonObserve3fdMux0(f, tlsscMux0EchoClaimed());
             }
 
           }

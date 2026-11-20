@@ -94,6 +94,9 @@ struct ParkSummonCfg {
   uint16_t deadlineMs;         // keepalive window
   uint8_t  factorySpeedMph;    // 0x425 APP_factoryGoalSpeed (0..100)
   uint32_t maxSessionMs;       // hard session cap, 0 = unlimited
+  bool     autoparkOwned;      // may clear bit51 again when autopark turns off
+  uint8_t  autoParkRequest;    // 0x293 bit28 enum (0 NONE .. 12 BEGIN_PARKING)
+  uint8_t  selfParkRequest;    // 0x3F8 bit28 enum
   bool     fsdEnableM0;        // 0x3FD mux0 bit 46 UI_enableFullSelfDriving
   bool     fsdHasM0;           // 0x3FD mux0 bit 47 UI_hasFullSelfDriving
   bool     autosteerM0;        // 0x3FD mux0 bit 48 UI_autosteerActivation
@@ -130,6 +133,43 @@ static inline uint8_t parkSummonOrientRawPure(int16_t orientDeciDeg) {
   return (uint8_t)(raw & 0x7F);
 }
 
+// ---- runtime state --------------------------------------------------------
+struct ParkSummonStats {
+  uint32_t goalTxOk;
+  uint32_t goalTxFail;
+  uint32_t goalBlocked;
+  uint32_t muxOk;
+  uint32_t muxFail;
+  uint32_t muxSkipped;
+  uint32_t gateStops;
+  uint8_t  lastGate;
+  uint32_t lastGoalMs;
+  uint32_t armedMs;
+  uint32_t sessionStartMs;
+  uint32_t factoryTxOk;
+  uint32_t factoryTxFail;
+  uint32_t udsTxOk;
+  uint32_t udsTxFail;
+  uint32_t udsLastMs;
+  uint32_t parkReqTxOk;
+  uint32_t parkReqTxFail;
+  uint32_t parkReqBlocked;
+  uint32_t patch238Rejected;   // stock frame had a bad checksum / already matched
+  bool     armed;
+  bool     panicLatched;
+};
+
+static ParkSummonCfg parkSummonCfg = {
+    P4PS_CFG_VERSION, false, false, false, false, false, false,
+    false, 10, 0, 0, 0, P4PS_DEADLINE_DFLT_MS,
+    0, 0,
+    false, 0, 0,
+    false, false, false};
+static ParkSummonStats parkSummonStats = {};
+static portMUX_TYPE parkSummonMux = portMUX_INITIALIZER_UNLOCKED;
+static uint32_t parkSummonNextTxMs = 0;
+static bool parkSummonLoaded = false;
+
 // ---- frame builders (pure) ------------------------------------------------
 // 0x3DC UI_summonGoal
 static inline void parkSummonBuildGoalPure(const ParkSummonCfg &cfg, uint8_t out[8]) {
@@ -140,6 +180,51 @@ static inline void parkSummonBuildGoalPure(const ParkSummonCfg &cfg, uint8_t out
   for (uint8_t i = 0; i < 29; ++i) setBit(out, 28 + i, ((lon >> i) & 1u) != 0u);
   const uint8_t orient = parkSummonOrientRawPure(cfg.orientDeciDeg);
   for (uint8_t i = 0; i < 7; ++i) setBit(out, 57 + i, ((orient >> i) & 1u) != 0u);
+}
+
+// Compose helpers used by the single-echo composers in fsd_settings.h (mux0)
+// and vehicle_logic.h (mux1). They patch the caller's copy in place and report
+// whether anything changed. Ownership rules:
+//   * mux0 bit46 UI_enableFullSelfDriving belongs to the FSD panel while it is
+//     enabled - park must not fight it;
+//   * mux1 bit47 is set by R79 on every frame, so park may only set it (when
+//     Hardcore Summon is requested) and never clears it;
+//   * mux1 bits 18/19 belong to R79 and are never touched here.
+static bool parkSummonPatchMux0Bits(uint8_t *data) {
+  if (data == nullptr) return false;
+  if ((data[0] & 0x07u) != 0u) return false;               // mux0 only
+  ParkSummonCfg cfg;
+  portENTER_CRITICAL(&parkSummonMux);
+  cfg = parkSummonCfg;
+  portEXIT_CRITICAL(&parkSummonMux);
+  if (!cfg.enabled) return false;
+  bool changed = false;
+  const bool fsdOwns46 = fsdSettingsEnabled;
+  if (!fsdOwns46) {
+    if (getBit(data, 46) != cfg.fsdEnableM0) { setBit(data, 46, cfg.fsdEnableM0); changed = true; }
+  }
+  if (getBit(data, 47) != cfg.fsdHasM0) { setBit(data, 47, cfg.fsdHasM0); changed = true; }
+  if (getBit(data, 48) != cfg.autosteerM0) { setBit(data, 48, cfg.autosteerM0); changed = true; }
+  if (changed) setBit(data, 63, true);                     // mux0 valid
+  return changed;
+}
+
+static bool parkSummonPatchMux1Bits(uint8_t *data) {
+  if (data == nullptr) return false;
+  if ((data[0] & 0x07u) != 1u) return false;               // mux1 only
+  ParkSummonCfg cfg;
+  portENTER_CRITICAL(&parkSummonMux);
+  cfg = parkSummonCfg;
+  portEXIT_CRITICAL(&parkSummonMux);
+  if (!cfg.enabled) return false;
+  bool changed = false;
+  if (getBit(data, 39) != cfg.factorySummon) { setBit(data, 39, cfg.factorySummon); changed = true; }
+  if (cfg.autopark && !getBit(data, 51)) { setBit(data, 51, true); changed = true; }
+  else if (!cfg.autopark && getBit(data, 51) && cfg.autoparkOwned) { setBit(data, 51, false); changed = true; }
+  // bit47: set-only. R79 relies on it being 1.
+  if (cfg.hardCoreSummon && !getBit(data, 47)) { setBit(data, 47, true); changed = true; }
+  if (changed) setBit(data, 63, true);                     // mux1 valid
+  return changed;
 }
 
 // 0x425 APP_factorySummonGoal: same lat/lon layout, 7-bit target speed in mph.
@@ -164,6 +249,60 @@ static inline bool parkSummonApply3fdMux0Pure(uint8_t data[8], uint8_t dlc,
   setBit(data, 48, cfg.autosteerM0);
   setBit(data, 63, true);                                  // mux0 valid
   return true;
+}
+
+static bool parkSummonTransmit(const twai_message_t &msg);   // defined below
+
+// UI_autoParkRequest / UI_selfParkRequest are 4-bit enum commands at bit 28.
+// 0 NONE, 1 PARK_LEFT_PARALLEL, 2 PARK_LEFT_CROSS, 3 PARK_RIGHT_PARALLEL,
+// 4 PARK_RIGHT_CROSS, 5 PULL_OUT_LEFT, 6 PULL_OUT_RIGHT, 7 ABORT, 8 COMPLETE,
+// 9 SEARCH, 10 PAUSE, 11 RESUME, 12 BEGIN_PARKING, 15 SNA.
+static inline bool parkSummonRequestValidPure(uint8_t v) { return v <= 12u; }
+
+static inline bool parkSummonApplyRequestBits(uint8_t *data, uint8_t request) {
+  if (data == nullptr || !parkSummonRequestValidPure(request)) return false;
+  for (uint8_t i = 0; i < 4; ++i) setBit(data, 28 + i, ((request >> i) & 1u) != 0u);
+  return true;
+}
+
+// Last stock copies used as templates for the park request command frames.
+static uint8_t parkSummonStock293[8] = {};
+static bool parkSummonStock293Valid = false;
+static uint32_t parkSummonStock293Ms = 0;
+static uint8_t parkSummonStock3F8[8] = {};
+static bool parkSummonStock3F8Valid = false;
+static uint32_t parkSummonStock3F8Ms = 0;
+
+static void parkSummonObserveStock293(const uint8_t *data, uint8_t dlc) {
+  if (data == nullptr || dlc < 8u) return;
+  portENTER_CRITICAL(&parkSummonMux);
+  memcpy(parkSummonStock293, data, 8);
+  parkSummonStock293Valid = true;
+  parkSummonStock293Ms = (uint32_t)millis();
+  portEXIT_CRITICAL(&parkSummonMux);
+}
+
+static void parkSummonObserveStock3F8(const uint8_t *data, uint8_t dlc) {
+  if (data == nullptr || dlc < 8u) return;
+  portENTER_CRITICAL(&parkSummonMux);
+  memcpy(parkSummonStock3F8, data, 8);
+  parkSummonStock3F8Valid = true;
+  parkSummonStock3F8Ms = (uint32_t)millis();
+  portEXIT_CRITICAL(&parkSummonMux);
+}
+
+// One park-request command frame, rebuilt from the last stock copy so the other
+// fields keep their vehicle values. Rate-limited by the caller.
+static bool parkSummonSendRequest(uint16_t id, const uint8_t *stock, bool stockValid,
+                                  uint32_t stockMs, uint8_t request, uint32_t now) {
+  if (!stockValid || (uint32_t)(now - stockMs) > 3000u) return false;
+  twai_message_t out = {};
+  out.identifier = id;
+  out.data_length_code = 8;
+  out.flags = 0;
+  memcpy(out.data, stock, 8);
+  if (!parkSummonApplyRequestBits(out.data, request)) return false;
+  return parkSummonTransmit(out);
 }
 
 // 0x3FD mux1: apply the three UI bits onto a stock copy.
@@ -196,37 +335,6 @@ static inline bool parkSummonApply238Pure(uint8_t data[8], uint8_t dlc,
   data[7] = teslaAdditiveChecksumPure(0x238u, data);
   return true;
 }
-
-// ---- runtime state --------------------------------------------------------
-struct ParkSummonStats {
-  uint32_t goalTxOk;
-  uint32_t goalTxFail;
-  uint32_t goalBlocked;
-  uint32_t muxOk;
-  uint32_t muxFail;
-  uint32_t muxSkipped;
-  uint32_t gateStops;
-  uint8_t  lastGate;
-  uint32_t lastGoalMs;
-  uint32_t armedMs;
-  uint32_t sessionStartMs;
-  uint32_t factoryTxOk;
-  uint32_t factoryTxFail;
-  uint32_t udsTxOk;
-  uint32_t udsTxFail;
-  uint32_t udsLastMs;
-  bool     armed;
-  bool     panicLatched;
-};
-
-static ParkSummonCfg parkSummonCfg = {
-    P4PS_CFG_VERSION, false, false, false, false, false, false,
-    false, 10, 0, 0, 0, P4PS_DEADLINE_DFLT_MS,
-    0, 0, false, false, false};
-static ParkSummonStats parkSummonStats = {};
-static portMUX_TYPE parkSummonMux = portMUX_INITIALIZER_UNLOCKED;
-static uint32_t parkSummonNextTxMs = 0;
-static bool parkSummonLoaded = false;
 
 // ---- NVS ------------------------------------------------------------------
 static bool parkSummonLoad() {
@@ -284,6 +392,14 @@ static bool parkSummonSave() {
   ok = p.putUShort("dl", c.deadlineMs) > 0 && ok;
   p.end();
   return ok;
+}
+
+// Called once from setup after NVS is ready.
+static void parkSummonEnsureLoaded() {
+  portENTER_CRITICAL(&parkSummonMux);
+  const bool loaded = parkSummonLoaded;
+  portEXIT_CRITICAL(&parkSummonMux);
+  if (!loaded) (void)parkSummonLoad();
 }
 
 static void parkSummonSnapshot(ParkSummonCfg &cfg, ParkSummonStats &st) {
@@ -368,6 +484,15 @@ static void parkSummonTxTick() {
     return;
   }
 
+  // Defense in depth: a null island goal is never a valid summon target.
+  if (cfg.latE6 == 0 && cfg.lonE6 == 0) {
+    portENTER_CRITICAL(&parkSummonMux);
+    parkSummonStats.goalBlocked++;
+    parkSummonStats.lastGate = P4PS_GATE_NO_GOAL;
+    portEXIT_CRITICAL(&parkSummonMux);
+    return;
+  }
+
   uint8_t data[8];
   parkSummonBuildGoalPure(cfg, data);
   twai_message_t out = {};
@@ -392,6 +517,42 @@ static void parkSummonTxTick() {
     portEXIT_CRITICAL(&parkSummonMux);
   }
 
+  // Park request commands (0x293 UI_autoParkRequest / 0x3F8 UI_selfParkRequest).
+  // They are momentary enums: transmitted while selected, rebuilt from the last
+  // stock copy, and never invented from a zero frame.
+  {
+    uint8_t req293, req3F8;
+    uint8_t stock293[8], stock3F8[8];
+    bool ok293, ok3F8;
+    uint32_t ms293, ms3F8;
+    portENTER_CRITICAL(&parkSummonMux);
+    req293 = parkSummonCfg.autoParkRequest;
+    req3F8 = parkSummonCfg.selfParkRequest;
+    memcpy(stock293, parkSummonStock293, 8);
+    memcpy(stock3F8, parkSummonStock3F8, 8);
+    ok293 = parkSummonStock293Valid;
+    ok3F8 = parkSummonStock3F8Valid;
+    ms293 = parkSummonStock293Ms;
+    ms3F8 = parkSummonStock3F8Ms;
+    portEXIT_CRITICAL(&parkSummonMux);
+    bool any = false;
+    if (req293 != 0u) {
+      const bool sent = parkSummonSendRequest(0x293, stock293, ok293, ms293, req293, now);
+      portENTER_CRITICAL(&parkSummonMux);
+      if (sent) { parkSummonStats.parkReqTxOk++; any = true; }
+      else parkSummonStats.parkReqTxFail++;
+      portEXIT_CRITICAL(&parkSummonMux);
+    }
+    if (req3F8 != 0u) {
+      const bool sent = parkSummonSendRequest(0x3F8, stock3F8, ok3F8, ms3F8, req3F8, now);
+      portENTER_CRITICAL(&parkSummonMux);
+      if (sent) { parkSummonStats.parkReqTxOk++; any = true; }
+      else parkSummonStats.parkReqTxFail++;
+      portEXIT_CRITICAL(&parkSummonMux);
+    }
+    (void)any;
+  }
+
   parkSummonNextTxMs = now + (1000u / parkSummonRateSanitizePure(cfg.rateHz));
   portENTER_CRITICAL(&parkSummonMux);
   if (ok) {
@@ -405,8 +566,9 @@ static void parkSummonTxTick() {
   portEXIT_CRITICAL(&parkSummonMux);
 }
 
-// 0x3FD mux0 echo. 'claimed' is true when TLSSC already replaced this frame,
-// because two replacements of the same stock frame would race on the bus.
+// Legacy standalone mux0 echo: retained for the "no TLSSC, no FSD" case only.
+// The normal path is parkSummonPatchMux0Bits() inside fsdSettingsTransmit(),
+// which composes every owner into a single replacement frame.
 static void parkSummonObserve3fdMux0(const twai_message_t &src, bool claimed) {
   ParkSummonCfg cfg;
   portENTER_CRITICAL(&parkSummonMux);
@@ -469,6 +631,18 @@ static void parkSummonObserve3fdMux1(const twai_message_t &src, bool claimed) {
 
 // 0x238 echo helpers. Patch is separated from transmit so the caller can
 // compose with the country override path and emit at most one replacement.
+static bool parkSummonPatch238(twai_message_t &msg);   // defined below
+
+static bool parkSummonPatch238Counted(twai_message_t &msg) {
+  const bool patched = parkSummonPatch238(msg);
+  if (!patched) {
+    portENTER_CRITICAL(&parkSummonMux);
+    parkSummonStats.patch238Rejected++;
+    portEXIT_CRITICAL(&parkSummonMux);
+  }
+  return patched;
+}
+
 static bool parkSummonPatch238(twai_message_t &msg) {
   ParkSummonCfg cfg;
   portENTER_CRITICAL(&parkSummonMux);

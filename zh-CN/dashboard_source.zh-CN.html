@@ -1009,6 +1009,19 @@ body.p4-2027 #preheatRaw .listkey{overflow-wrap:anywhere}
 </div>
 <div class="controlgrid"><button class="btn primary" id="parkStart">开始召唤</button><button class="btn danger" id="parkStop">停止召唤</button></div>
 </section>
+<div class="nagSectionLabel">泊车命令</div>
+<section class="card">
+<div class="labControlRow"><div><div class="labControlTitle">UI_autoParkRequest</div><div class="labControlSub">新建泊车动作的命令面 · 0 = 空闲</div></div><select class="selectArrow labSelect" id="parkAutoReq"><option value="0">NONE 空闲</option><option value="1">左侧方泊入</option><option value="2">左垂直泊入</option><option value="3">右侧方泊入</option><option value="4">右垂直泊入</option><option value="5">左侧驶出</option><option value="6">右侧驶出</option><option value="7">ABORT 中止</option><option value="8">COMPLETE 完成</option><option value="9">SEARCH 搜索车位</option><option value="10">PAUSE 暂停</option><option value="11">RESUME 继续</option><option value="12">BEGIN 开始泊车</option></select></div>
+<div class="labControlRow"><div><div class="labControlTitle">UI_selfParkRequest</div><div class="labControlSub">同族命令 · 按车型固件选择其一</div></div><select class="selectArrow labSelect" id="parkSelfReq"><option value="0">NONE 空闲</option><option value="1">左侧方泊入</option><option value="2">左垂直泊入</option><option value="3">右侧方泊入</option><option value="4">右垂直泊入</option><option value="5">左侧驶出</option><option value="6">右侧驶出</option><option value="7">ABORT 中止</option><option value="8">COMPLETE 完成</option><option value="9">SEARCH 搜索车位</option><option value="10">PAUSE 暂停</option><option value="11">RESUME 继续</option><option value="12">BEGIN 开始泊车</option></select></div>
+<div class="body"><div class="r"><span class="rk2">命令 TX 成功 / 失败</span><span id="parkReqTx">0 / 0</span></div><div class="r"><span class="rk2">0x238 位替换被拒</span><span id="parkPatchRej">0</span></div></div>
+</section>
+<div class="nagSectionLabel">DAS 泊车 / 召唤状态</div>
+<section class="card"><div class="body">
+<div class="r"><span class="rk2">UI_selfParkState</span><span id="parkSelfState">—</span></div>
+<div class="r"><span class="rk2">泊车就绪 / 已泊入 / 等待刹车</span><span id="parkDasReady">—</span></div>
+<div class="r"><span class="rk2">召唤可用 / 障碍 / 通路已清</span><span id="parkDasSummon">—</span></div>
+<div class="r"><span class="rk2">前进 / 后退边界</span><span id="parkDasLeash">—</span></div>
+</div></section>
 <div class="nagSectionLabel">FSD / 自动驾驶使能位（0x3FD mux0）</div>
 <section class="card">
 <div class="settingToggleRow"><div><div class="listkey">UI_enableFullSelfDriving</div><div class="listdesc">mux0 bit46 · TLSSC 占用 mux0 时本项不发</div></div><label class="toggle"><input id="parkFsdEnable" type="checkbox"/><span class="track"></span></label></div>
@@ -1400,6 +1413,17 @@ function renderPark(s){
   set('parkFactoryTx',(s.factoryTxOk||0)+' / '+(s.factoryTxFail||0));
   set('parkUdsTx',(s.udsTxOk||0)+' / '+(s.udsTxFail||0));
   set('parkLatch',s.panicLatched?'已闭锁（需重新启动）':'—');
+  const ar=$('parkAutoReq'),sr=$('parkSelfReq');
+  if(ar&&document.activeElement!==ar)ar.value=String(s.autoParkRequest||0);
+  if(sr&&document.activeElement!==sr)sr.value=String(s.selfParkRequest||0);
+  set('parkReqTx',(s.parkReqTxOk||0)+' / '+(s.parkReqTxFail||0));
+  set('parkPatchRej',String(s.patch238Rejected||0));
+  const SELF_STATE={43:'REMOTE_ABORT',44:'CANCEL_AUTO_SUMMON',47:'DI_PANIC',49:'PAUSE',50:'RESUME',51:'REMOTE_PRE_ABORT',52:'USER_PAUSED',255:'SNA'};
+  set('parkSelfState',(SELF_STATE[Number(s.selfParkState)]||'—')+' ('+(s.selfParkState??'—')+')');
+  set('parkDasReady',[s.dasAutoparkReady?'就绪':'—',s.dasAutoParked?'已泊入':'—',s.dasAutoparkWaitingBrake?'等待刹车':'—'].join(' / '));
+  set('parkDasSummon',[s.dasSummonAvailable?'可用':'不可用',s.dasSummonObstacle?'有障碍':'无障碍',s.dasSummonClearedGate?'已清':'未清'].join(' / '));
+  set('parkDasLeash',[s.dasSummonFwdLeash?'前进到界':'—',s.dasSummonRvsLeash?'后退到界':'—'].join(' / '));
+
   const has=(s.enabled===true);
   ['parkAutopark','parkParallel','parkPerpendicular','parkFactorySummon','parkHardCore','parkGoalActive'].forEach(id=>{const e=$(id);if(e)e.disabled=parkBusy||!has});
   ['parkStart','parkStop'].forEach(id=>{const e=$(id);if(e)e.disabled=parkBusy});
@@ -1409,6 +1433,8 @@ async function parkPost(qs,jsonToo=true){parkBusy=true;try{const r=await post('/
 function parkToggle(id,param){const e=$(id);if(!e)return;e.onchange=async()=>{const v=e.target.checked?1:0;let s=null;try{s=await parkPost(param+'='+v)}catch(err){s=null}if(s)renderPark(s);else await fetchPark();}}
 parkToggle('parkMaster','enabled');parkToggle('parkAutopark','autopark');parkToggle('parkParallel','parallel');parkToggle('parkPerpendicular','perpendicular');parkToggle('parkFactorySummon','factorySummon');parkToggle('parkHardCore','hardCoreSummon');parkToggle('parkGoalActive','goalActive');
 parkToggle('parkFsdEnable','fsdEnable');parkToggle('parkFsdHas','fsdHas');parkToggle('parkAutosteer','autosteer');
+const parkReqSel=(id,param)=>$(id)?.addEventListener('change',async e=>{const v=String(e.target.value||'0');const s=await parkPost(param+'='+encodeURIComponent(v));if(s)renderPark(s);else await fetchPark()});
+parkReqSel('parkAutoReq','autoParkRequest');parkReqSel('parkSelfReq','selfParkRequest');
 const parkNum=(id,param)=>$(id)?.addEventListener('change',async e=>{const raw=String(e.target.value||'').trim();if(!raw)return;const s=await parkPost(param+'='+encodeURIComponent(raw));if(s)renderPark(s);else await fetchPark()});
 parkNum('parkRate','rateHz');parkNum('parkDeadline','deadlineMs');parkNum('parkLat','lat');parkNum('parkLon','lon');parkNum('parkOrient','orient');parkNum('parkSpeedMph','speedMph');parkNum('parkMaxSession','maxSessionMs');
 $('parkUdsSend')?.addEventListener('click',async()=>{const raw=String($('parkUdsData')?.value||'').trim();if(!/^[0-9a-fA-F\s]{16,19}$/.test(raw)){alert('需要 8 字节 HEX（如 03 22 F1 90 00 00 00 00）');return}if(!confirm('确认向 PARK ECU 发送一次性 UDS 帧？'))return;try{const r=await dashboardFetch('/api/park/uds?confirm=1&data='+encodeURIComponent(raw),{method:'POST'});let s=null;try{s=await r.json()}catch(e){}if(!r.ok)alert('发送失败：'+(s?.error||r.status));else if(s)renderPark(s);}catch(e){}finally{await fetchPark()}});

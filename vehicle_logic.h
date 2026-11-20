@@ -4230,6 +4230,9 @@ static bool r79LabTransmitOnce(const uint8_t *stock, uint32_t now,
   bit18Policy = r79Bit18Policy;
   portEXIT_CRITICAL(&r79LabMux);
   r79FixedApplyBitsPure(out.data, bit18Policy, r79Hw3Active());
+  // Park / summon UI bits ride R79's replacement of the same stock frame, so
+  // the bus sees one modified mux1 frame instead of two competing copies.
+  (void)parkSummonPatchMux1Bits(out.data);
 
   const esp_err_t err = generation
       ? r79LabDirectTwaiTransmitGuarded(
