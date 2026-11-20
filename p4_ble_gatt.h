@@ -504,6 +504,11 @@ static String p4bleHandleCommand(const String &line) {
       if (method == P4BLE_METHOD_GET && (path == "snapshot" || path == "api/snapshot")) {
         return p4bleBuildSnapshot();
       }
+      // Lightweight live-state snapshot (same JSON the built-in web home page
+      // streams): torque / blinker / DAS / AP gate / TX stats in ~1.2 KB.
+      if (method == P4BLE_METHOD_GET && (path == "home-fast" || path == "api/home-fast")) {
+        return p4blePackPage(200, homeFastSnapshotToJson());
+      }
       return p4bleInvokeHandler(path, method, kv);
     }
   }
