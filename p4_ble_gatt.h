@@ -62,6 +62,38 @@ static uint16_t p4bleConnId = 0xFFFF;   // peer connection id for MTU lookup
 // device stops advertising and becomes invisible. Drop such idle links.
 #define P4BLE_IDLE_DISCONNECT_MS 45000
 
+
+// ---------------------------------------------------------------------------
+// In-memory BLE event log: serial monitoring is unreliable in the field, so
+// diagnostics are also buffered and exposed over /api/ble/log (Wi-Fi).
+// ---------------------------------------------------------------------------
+#define P4BLE_LOG_CAP 8192
+static char p4bleLogBuf[P4BLE_LOG_CAP];
+static int p4bleLogLen = 0;
+
+
+static const char* p4bleGetLog() { return p4bleLogBuf; }
+static int p4bleGetLogLen() { return p4bleLogLen; }
+
+static void p4bleLog(const char *fmt, ...) {
+  char line[200];
+  va_list args;
+  va_start(args, fmt);
+  vsnprintf(line, sizeof(line), fmt, args);
+  va_end(args);
+  Serial.println(line);
+  int len = (int)strlen(line);
+  if (p4bleLogLen + len + 2 > P4BLE_LOG_CAP) {
+    int cut = p4bleLogLen / 2;
+    memmove(p4bleLogBuf, p4bleLogBuf + cut, p4bleLogLen - cut);
+    p4bleLogLen -= cut;
+  }
+  memcpy(p4bleLogBuf + p4bleLogLen, line, len);
+  p4bleLogLen += len;
+  p4bleLogBuf[p4bleLogLen++] = '\n';
+  p4bleLogBuf[p4bleLogLen] = 0;
+}
+
 // ---------------------------------------------------------------------------
 // Diagnostic GAP observer: subscription (CCCD) writes, MTU, notify delivery.
 // Needed to see what WeChat clients (iOS/Android) actually do on the wire.
@@ -73,28 +105,28 @@ static int p4bleDiagObserve(ble_gap_event *event, void *arg) {
   (void)arg;
   switch (event->type) {
     case BLE_GAP_EVENT_SUBSCRIBE:
-      Serial.printf("[P4BLE] SUBSCRIBE conn=%d attr=%d cur_notify=%d cur_ind=%d\r\n",
+      p4bleLog("SUBSCRIBE conn=%d attr=%d cur_notify=%d cur_ind=%d",
                     event->subscribe.conn_handle, event->subscribe.attr_handle,
                     event->subscribe.cur_notify, event->subscribe.cur_indicate);
       break;
     case BLE_GAP_EVENT_MTU:
-      Serial.printf("[P4BLE] MTU conn=%d value=%d\r\n",
+      p4bleLog("MTU conn=%d value=%d",
                     event->mtu.conn_handle, event->mtu.value);
       break;
     case BLE_GAP_EVENT_CONNECT: {
       ble_gap_conn_desc d;
       uint8_t role = (ble_gap_conn_find(event->connect.conn_handle, &d) == 0)
                          ? d.role : 0xFF;
-      Serial.printf("[P4BLE] GAP connect conn=%d role=%d status=%d\r\n",
+      p4bleLog("GAP connect conn=%d role=%d status=%d",
                     event->connect.conn_handle, role, event->connect.status);
       break;
     }
     case BLE_GAP_EVENT_DISCONNECT:
-      Serial.printf("[P4BLE] GAP disconnect reason=0x%02x\r\n",
+      p4bleLog("GAP disconnect reason=0x%02x",
                     event->disconnect.reason);
       break;
     case BLE_GAP_EVENT_NOTIFY_TX:
-      Serial.printf("[P4BLE] notify_tx conn=%d attr=%d status=%d\r\n",
+      p4bleLog("notify_tx conn=%d attr=%d status=%d",
                     event->notify_tx.conn_handle, event->notify_tx.attr_handle,
                     event->notify_tx.status);
       break;
@@ -425,7 +457,7 @@ static String p4bleHandleCommand(const String &line) {
 static void p4bleSendResponse(const String &msg) {
   if (p4bleRspChar == nullptr) return;
   String out = msg + "\n";
-  Serial.printf("[P4BLE] resp %d B: %s\r\n", out.length(), out.substring(0, 90).c_str());
+  p4bleLog("resp %d B: %s", out.length(), out.substring(0, 90).c_str());
   // The BLE stack truncates notify payloads to (MTU-3) bytes instead of
   // splitting them, so a long JSON response would silently lose data. Chunk it
   // ourselves and let the client reassemble until the trailing newline.
@@ -469,7 +501,7 @@ static void p4bleWorkerTask(void *arg) {
       String line(cmd.text);
       line.trim();
       if (line.length() == 0) continue;
-  Serial.printf("[P4BLE] cmd: %s\r\n", cmd.text);
+  p4bleLog("cmd: %s", cmd.text);
   String resp = p4bleHandleCommand(line);
   p4bleSendResponse(resp);
     } else if (p4bleClientConnected &&
@@ -517,12 +549,12 @@ class P4BleServerCallbacks : public BLEServerCallbacks {
     if (p4bleRspChar != nullptr) {
       p4bleRspChar->setValue((uint8_t *)"", 0);
     }
-    Serial.println("[P4BLE] client connected");
+    p4bleLog("client connected");
   }
   void onDisconnect(BLEServer *srv) override {
     p4bleClientConnected = false;
     p4bleConnId = 0xFFFF;
-    Serial.println("[P4BLE] client disconnected");
+    p4bleLog("client disconnected");
     // Do NOT start advertising here: the stack drops it when called from the
     // BT callback, leaving the device un-scannable until reboot. Hand it to the
     // worker task instead.
@@ -623,7 +655,7 @@ static bool p4bleGattStart(const char *name) {
     adv->setMinPreferred(0x12);
     adv->start();
   }
-  Serial.printf("[P4BLE] GATT server started as \"%s\"\n", p4bleDeviceName);
+  p4bleLog("GATT server started as \"%s\"", p4bleDeviceName);
   p4bleLastError[0] = '\0';
   return true;
 }

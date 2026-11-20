@@ -149,6 +149,11 @@ static void p4bleStartTask(void *arg) {
 }
 
 void setup() {
+  // BLE 诊断日志（环形缓冲）：串口在现场不可靠，改走 Wi-Fi 查询
+  server.on("/api/ble/log", HTTP_GET, []() {
+    server.send(200, "text/plain", String(p4bleGetLog()).substring(0, p4bleGetLogLen()));
+  });
+
   const uint32_t diagnosticBootId = esp_random();
   p4TwaiDiagInit(diagnosticBootId);
   canDiagInit(diagnosticBootId);
