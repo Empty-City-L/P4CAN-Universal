@@ -386,7 +386,7 @@ static bool p4bleInvokeHandlerRaw(const String &rawPath, uint8_t method,
 // Aggregated home-page state for slow links: one fetch instead of six.
 static String p4bleBuildSnapshot() {
   const char *items[][2] = {
-    {"profile", "profile/status"}, {"nag", "nag/stats"},
+    {"profile", "profile/status"}, {"nag", "nag/config"},
     {"features", "features/status"}, {"r79", "r79/stats"},
     {"s3xy", "s3xy/stats"}, {"blinkA", "blinkA/stats"},
   };
@@ -645,6 +645,7 @@ static void p4bleEnsureWorker() {
 class P4BleServerCallbacks : public BLEServerCallbacks {
   void onConnect(BLEServer *srv) override {
     p4bleClientConnected = true;
+    p4bleRxLen = 0;  // never carry a half-written command across connections
     if (srv != nullptr) srv->advertiseOnDisconnect(true);
     p4bleConnId = (srv != nullptr) ? srv->getConnId() : 0xFFFF;
     p4bleLastActivityMs = millis();
