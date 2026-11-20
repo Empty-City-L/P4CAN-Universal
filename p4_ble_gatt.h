@@ -45,7 +45,7 @@
 #define P4BLE_REQ_CHAR_UUID "50633420-0002-4c41-9f2e-503443414e00"
 #define P4BLE_RSP_CHAR_UUID "50633420-0003-4c41-9f2e-503443414e00"
 
-#define P4BLE_MAX_BODY 4096         // full-body cap before …TRUNC (paged to client)
+#define P4BLE_MAX_BODY 16384         // full-body cap before …TRUNC (paged to client)
 #define P4BLE_HTTP_TIMEOUT_MS 6000
 #define P4BLE_HTTP_IDLE_MS 500
 
@@ -57,6 +57,7 @@ static volatile bool p4bleNeedRestartAdv = false;  // deferred adv restart after
 static volatile int p4bleAdvRetryLeft = 3;
 static volatile uint32_t p4bleLastActivityMs = 0;  // last GATT activity on this link
 static uint16_t p4bleConnId = 0xFFFF;   // peer connection id for MTU lookup
+// Cross-onWrite line buffer: clients write commands in 20-byte fragments.
 // A client that connects then dies (e.g. the mini program fails during notify
 // subscription) leaves the single connection slot occupied forever, so the
 // device stops advertising and becomes invisible. Drop such idle links.
@@ -75,6 +76,8 @@ static int p4bleLogLen = 0;
 static const char* p4bleGetLog() { return p4bleLogBuf; }
 static int p4bleGetLogLen() { return p4bleLogLen; }
 
+static portMUX_TYPE p4bleLogMux = portMUX_INITIALIZER_UNLOCKED;
+
 static void p4bleLog(const char *fmt, ...) {
   char line[200];
   va_list args;
@@ -82,6 +85,7 @@ static void p4bleLog(const char *fmt, ...) {
   vsnprintf(line, sizeof(line), fmt, args);
   va_end(args);
   Serial.println(line);
+  portENTER_CRITICAL(&p4bleLogMux);
   int len = (int)strlen(line);
   if (p4bleLogLen + len + 2 > P4BLE_LOG_CAP) {
     int cut = p4bleLogLen / 2;
@@ -92,6 +96,7 @@ static void p4bleLog(const char *fmt, ...) {
   p4bleLogLen += len;
   p4bleLogBuf[p4bleLogLen++] = '\n';
   p4bleLogBuf[p4bleLogLen] = 0;
+  portEXIT_CRITICAL(&p4bleLogMux);
 }
 
 // ---------------------------------------------------------------------------
@@ -127,8 +132,19 @@ static int p4bleDiagObserve(ble_gap_event *event, void *arg) {
       break;
     case BLE_GAP_EVENT_NOTIFY_TX:
       p4bleLog("notify_tx conn=%d attr=%d status=%d",
-                    event->notify_tx.conn_handle, event->notify_tx.attr_handle,
-                    event->notify_tx.status);
+               event->notify_tx.conn_handle, event->notify_tx.attr_handle,
+               event->notify_tx.status);
+      break;
+    case BLE_GAP_EVENT_CONN_UPDATE:
+      p4bleLog("conn_update conn=%d status=%d",
+               event->conn_update.conn_handle, event->conn_update.status);
+      break;
+    case BLE_GAP_EVENT_CONN_UPDATE_REQ:
+      p4bleLog("conn_update_req conn=%d", event->conn_update_req.conn_handle);
+      break;
+    case BLE_GAP_EVENT_PHY_UPDATE_COMPLETE:
+      p4bleLog("phy_update conn=%d status=%d",
+               event->phy_updated.conn_handle, event->phy_updated.status);
       break;
     default:
       break;
@@ -359,7 +375,7 @@ static String p4blePackPage(int code, const String &body) {
   }
   p4blePagedBody = body;
   p4blePagedCode = code;
-  return String(code) + " " + body.substring(0, P4BLE_PAGE_BYTES) + "…MORE";
+  return String(code) + " " + body.substring(0, P4BLE_PAGE_BYTES) + "::MORE";
 }
 
 /** Continuation fragment for "PAGE <offset>". */
@@ -373,9 +389,11 @@ static String p4bleNextPage(int offset) {
   int end = offset + P4BLE_PAGE_BYTES;
   const bool more = end < (int)p4blePagedBody.length();
   String part = p4blePagedBody.substring(offset, end);
-  String out = String(p4blePagedCode) + " " + part;
-  if (more) out += "…MORE";
-  else p4bleClearPage();
+  // Continuation fragments carry NO status prefix — the client counts raw
+  // bytes (segment length) to build the next offset, so keep them pure.
+  part += "::MORE";
+  String out = more ? part : part.substring(0, part.length() - 6);
+  if (!more) p4bleClearPage();
   return out;
 }
 
@@ -487,6 +505,9 @@ static void p4bleSendResponse(const String &msg) {
 // ---------------------------------------------------------------------------
 #define P4BLE_QUEUE_LEN 6
 #define P4BLE_CMD_MAX 128
+// Cross-onWrite line buffer: clients write commands in 20-byte fragments.
+static char p4bleRxBuf[P4BLE_CMD_MAX];
+static int p4bleRxLen = 0;
 static QueueHandle_t p4bleCmdQueue = nullptr;
 static TaskHandle_t p4bleWorkerHandle = nullptr;
 
@@ -542,6 +563,7 @@ static void p4bleEnsureWorker() {
 class P4BleServerCallbacks : public BLEServerCallbacks {
   void onConnect(BLEServer *srv) override {
     p4bleClientConnected = true;
+    if (srv != nullptr) srv->advertiseOnDisconnect(true);
     p4bleConnId = (srv != nullptr) ? srv->getConnId() : 0xFFFF;
     p4bleLastActivityMs = millis();
     // Clear any stale response value so a new client's first notify/read does
@@ -566,21 +588,29 @@ class P4BleServerCallbacks : public BLEServerCallbacks {
 class P4BleReqCallbacks : public BLECharacteristicCallbacks {
   void onWrite(BLECharacteristic *chr) override {
     // Runs on the NimBLE host task: only copy + enqueue, never block here.
+    // Clients (mini program) write commands in 20-byte fragments; a command
+    // ends with "\n". Buffer across onWrite calls and only enqueue complete
+    // lines — the old "enqueue at end-of-write" logic mis-executed truncated
+    // fragments.
     p4bleLastActivityMs = millis();
     String raw = chr->getValue();
-    if (raw.length() == 0) return;
-    P4BleCmd cmd;
-    size_t n = 0;
-    for (unsigned int i = 0; i < raw.length() && n < P4BLE_CMD_MAX - 1; ++i) {
+    for (unsigned int i = 0; i < raw.length(); ++i) {
       char c = raw[i];
-      if (c == '\n' || c == '\r') break;
-      cmd.text[n++] = c;
-    }
-    cmd.text[n] = '\0';
-    if (n == 0) return;
-    if (p4bleCmdQueue != nullptr) {
-      // Drop if the worker is busy; the client can retry.
-      xQueueSend(p4bleCmdQueue, &cmd, 0);
+      if (c == '\n' || c == '\r') {
+        if (p4bleRxLen > 0) {
+          P4BleCmd cmd;
+          memcpy(cmd.text, p4bleRxBuf, p4bleRxLen);
+          cmd.text[p4bleRxLen] = '\0';
+          p4bleRxLen = 0;
+          if (p4bleCmdQueue != nullptr) {
+            xQueueSend(p4bleCmdQueue, &cmd, 0);
+          }
+        }
+      } else if (p4bleRxLen < P4BLE_CMD_MAX - 1) {
+        p4bleRxBuf[p4bleRxLen++] = c;
+      } else {
+        p4bleRxLen = 0;  // overflow: drop the garbage line
+      }
     }
   }
 };
@@ -600,9 +630,15 @@ static bool p4bleGattStart(const char *name) {
   }
   p4bleEnsureWorker();
 
-  // Do NOT call BLEDevice::setMTU() here: on ESP-Hosted (C6) the negotiation can
-  // take down the BLE stack and the Wi-Fi AP together. Default MTU is enough
-  // because responses are chunked at 20 bytes and paged above 400 inclusive.
+  // Preferred MTU 256: with NimBLE, a preferred MTU > 23 makes the host send
+  // an ATT Exchange-MTU right after connection. That exchange is what actually
+  // activates the ATT data path on ESP-Hosted (C6). iOS clients always send
+  // one themselves, so they work either way — but Android (WeChat) relies on
+  // the server side and, without it, every GATT write from the phone is
+  // silently dropped ("no characteristic" / silent timeouts).
+  // NOTE: keep this moderate. 517 also works here (iOS caps at 256), but the
+  // crash risk with ESP-Hosted grows with the negotiated value.
+  BLEDevice::setMTU(256);
   if (!BLEDevice::getInitialized()) {
     // Never init BLE here: on ESP32-P4 the C6 radio is shared with the Wi-Fi AP
     // via ESP-Hosted, and initializing from this path while the AP is live can
