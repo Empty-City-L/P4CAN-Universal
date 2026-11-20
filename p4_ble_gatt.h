@@ -388,6 +388,7 @@ static String p4bleBuildSnapshot() {
   const char *items[][2] = {
     {"profile", "profile/status"}, {"nag", "nag/config"},
     {"features", "features/status"}, {"r79", "r79/stats"},
+    {"summon", "summon/stats"},
     {"s3xy", "s3xy/stats"}, {"blinkA", "blinkA/stats"},
   };
   String out = "{";
