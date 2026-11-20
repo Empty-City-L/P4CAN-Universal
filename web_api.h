@@ -2269,6 +2269,8 @@ static bool wifiApActivate(const String &requestedSsid, const String &requestedP
   return true;
 }
 
+static void wifiApRecoveryStart();   // defined below, started by wifiApBootStart
+
 // Called from setup before the web/BLE/USB writer tasks are launched. These
 // boot messages therefore cannot interleave with the USB CAN capture protocol.
 static void wifiApBootStart() {
@@ -2287,6 +2289,136 @@ static void wifiApBootStart() {
     Serial.printf("[P4-CAN WiFi] AP %s / http://192.168.4.1\n", wifiApActiveSsid.c_str());
   else
     Serial.printf("[P4-CAN WiFi] %s; web task will retry, BLE waits for AP\n", p4NetworkPhaseName());
+  // Bounded self-heal for a C6 that missed its boot handshake.
+  wifiApRecoveryStart();
+}
+
+// ---------------------------------------------------------------------------
+// ESP-Hosted / AP recovery watchdog.
+//
+// The C6 coprocessor occasionally misses the boot-time version RPC
+// ("rpc_core: Response not received for [0x15e]"). The stock path initialises
+// once and then stays silent: no AP, no BLE, and nothing retries. This watchdog
+// retries the AP, then reboots the board a bounded number of times - each reboot
+// pulses the C6 reset line through esp_hosted_init(). Once the AP answers it
+// clears the reboot budget, so a later failure may recover again. When the
+// budget is exhausted it gives up and leaves CAN running: a failed radio must
+// never take the vehicle side down.
+// ---------------------------------------------------------------------------
+static TaskHandle_t wifiApRecoveryTaskHandle = nullptr;
+static constexpr uint8_t WIFI_AP_RECOVERY_MAX_ROUNDS = 3;
+static constexpr uint8_t WIFI_AP_RECOVERY_MAX_REBOOTS = 2;
+
+static volatile uint8_t wifiApRecoveryAttempts = 0;
+static volatile uint8_t wifiApRecoveryReboots = 0;
+static volatile uint8_t wifiApRecoveryStage = 0;   // 0 wait,1 retry,2 reboot,3 gave up
+static volatile uint32_t wifiApRecoveryLastMs = 0;
+static char wifiApRecoveryNote[56] = "boot";
+
+static uint8_t wifiApRecoveryBudgetLoad() {
+  Preferences p;
+  if (!p.begin("wifiRec", true)) return 0;
+  const uint8_t v = p.getUChar("rb", 0);
+  p.end();
+  return v;
+}
+
+static void wifiApRecoveryBudgetStore(uint8_t v) {
+  Preferences p;
+  if (!p.begin("wifiRec", false)) return;
+  (void)P4_CAN_DIAG_NVS_WRITE(6, p.putUChar("rb", v));
+  p.end();
+}
+
+static void wifiApRecoveryNoteSet(const char *fmt, ...) {
+  va_list args;
+  va_start(args, fmt);
+  vsnprintf(wifiApRecoveryNote, sizeof(wifiApRecoveryNote), fmt, args);
+  va_end(args);
+}
+
+// One attempt to bring the AP back without a reboot.
+static bool wifiApRecoveryTryActivate() {
+  String ssid, password;
+  wifiApLoadConfig(ssid, password);
+  if (!p4NetworkBeginWifi()) return false;
+  return wifiApActivate(ssid, password, true);
+}
+
+static void wifiApRecoveryTask(void *arg) {
+  (void)arg;
+  vTaskDelay(pdMS_TO_TICKS(9000));       // let the normal boot path finish
+  for (;;) {
+    if (p4NetworkAllowsBle()) {
+      if (wifiApRecoveryReboots != 0 || wifiApRecoveryAttempts != 0) {
+        wifiApRecoveryBudgetStore(0);    // healthy again: forget the budget
+      }
+      wifiApRecoveryReboots = 0;
+      wifiApRecoveryAttempts = 0;
+      wifiApRecoveryStage = 0;
+      wifiApRecoveryNoteSet("AP ready");
+      vTaskDelay(pdMS_TO_TICKS(20000));
+      continue;
+    }
+
+    wifiApRecoveryAttempts++;
+    wifiApRecoveryLastMs = (uint32_t)millis();
+    wifiApRecoveryStage = 1;
+    wifiApRecoveryNoteSet("retry %u/%u after %s", (unsigned)wifiApRecoveryAttempts,
+                          (unsigned)WIFI_AP_RECOVERY_MAX_ROUNDS, p4NetworkPhaseName());
+    bool ready = false;
+    for (uint8_t i = 0; i < WIFI_AP_RECOVERY_MAX_ROUNDS; ++i) {
+      ready = wifiApRecoveryTryActivate();
+      if (ready || p4NetworkAllowsBle()) break;
+      vTaskDelay(pdMS_TO_TICKS(3000));
+      wifiApRecoveryNoteSet("retry %u/%u attempt %u after %s",
+                            (unsigned)wifiApRecoveryAttempts,
+                            (unsigned)WIFI_AP_RECOVERY_MAX_ROUNDS, (unsigned)(i + 1),
+                            p4NetworkPhaseName());
+    }
+    if (ready || p4NetworkAllowsBle()) {
+      wifiApRecoveryNoteSet("recovered after %u round(s)", (unsigned)wifiApRecoveryAttempts);
+      wifiApRecoveryBudgetStore(0);
+      wifiApRecoveryReboots = 0;
+      wifiApRecoveryAttempts = 0;
+      wifiApRecoveryStage = 0;
+      vTaskDelay(pdMS_TO_TICKS(20000));
+      continue;
+    }
+
+    const uint8_t budget = wifiApRecoveryBudgetLoad();
+    if (budget < WIFI_AP_RECOVERY_MAX_REBOOTS) {
+      wifiApRecoveryStage = 2;
+      wifiApRecoveryReboots = (uint8_t)(budget + 1);
+      wifiApRecoveryNoteSet("rebooting (%u/%u) after %s", (unsigned)wifiApRecoveryReboots,
+                            (unsigned)WIFI_AP_RECOVERY_MAX_REBOOTS, p4NetworkPhaseName());
+      wifiApRecoveryBudgetStore(wifiApRecoveryReboots);
+      // restartP4CanSafely() waits for a CAN maintenance handshake that can
+      // never complete on a board whose CAN subsystem is parked or absent, so
+      // bound it here and restart anyway: a radio-less board is already
+      // degraded and staying up would never recover the AP.
+      bool prepared = false;
+      for (uint8_t i = 0; i < 5 && !prepared; ++i) {
+        prepared = prepareCanForMaintenance();
+        if (!prepared) vTaskDelay(pdMS_TO_TICKS(200));
+      }
+      vTaskDelay(pdMS_TO_TICKS(200));
+      ESP.restart();
+      vTaskDelay(pdMS_TO_TICKS(1000));
+      continue;
+    }
+
+    // Budget exhausted: a wedged C6 needs a real power cycle. Stay up, keep CAN.
+    wifiApRecoveryStage = 3;
+    wifiApRecoveryNoteSet("gave up after %u reboots (%s)", (unsigned)budget,
+                          p4NetworkPhaseName());
+    vTaskDelay(pdMS_TO_TICKS(60000));
+  }
+}
+
+static void wifiApRecoveryStart() {
+  if (wifiApRecoveryTaskHandle != nullptr) return;
+  xTaskCreate(wifiApRecoveryTask, "wifiRec", 6144, nullptr, 1, &wifiApRecoveryTaskHandle);
 }
 
 static String wifiApJsonEscape(const String &in) {
@@ -2307,6 +2439,13 @@ static String wifiApStatusJson() {
   jw.string("networkState", p4NetworkPhaseName());
   jw.boolean("hostedWifiStarted", p4NetworkWifiStarted);
   jw.boolean("bleStartupAllowed", p4NetworkAllowsBle());
+  jw.u32("recoveryStage", wifiApRecoveryStage);
+  jw.u32("recoveryAttempts", wifiApRecoveryAttempts);
+  jw.u32("recoveryReboots", wifiApRecoveryReboots);
+  jw.u32("recoveryBudget", wifiApRecoveryBudgetLoad());
+  jw.u32("recoveryAgeMs", wifiApRecoveryLastMs ? (uint32_t)(millis() - wifiApRecoveryLastMs) : 0u);
+  jw.string("recoveryNote", wifiApRecoveryNote);
+  jw.boolean("hostedInitialized", hostedIsInitialized());
   jw.finish();
   return j;
 }
@@ -2314,6 +2453,21 @@ static String wifiApStatusJson() {
 static void httpWifiStatus() {
   server.sendHeader("Cache-Control", "no-store");
   server.send(200, "application/json", wifiApStatusJson());
+}
+
+// Manual "bring the radio back" trigger for field diagnostics.
+static void httpWifiRecover() {
+  if (p4NetworkAllowsBle()) {
+    server.send(200, "application/json", "{\"ok\":true,\"alreadyReady\":true}");
+    return;
+  }
+  const bool ok = wifiApRecoveryTryActivate();
+  String json = wifiApStatusJson();
+  if (!ok) {
+    json.remove(json.length() - 1);
+    json += ",\"retryFailed\":true}";
+  }
+  server.send(ok ? 200 : 503, "application/json", json);
 }
 
 static void httpWifiApply() {
@@ -7009,6 +7163,7 @@ static void webTask(void *arg) {
   server.on("/api/system/can-gpio", HTTP_GET, httpCanGpioStatus);
   server.on("/api/system/can-gpio", HTTP_POST, httpCanGpioSet);
   server.on("/api/wifi/status", HTTP_GET, httpWifiStatus);
+  server.on("/api/wifi/recover", HTTP_POST, httpWifiRecover);
   server.on("/api/wifi/apply", HTTP_POST, httpWifiApply);
   server.on("/api/ota/status", HTTP_GET, httpOtaStatus);
   server.on("/update", HTTP_POST, httpOtaFinish, httpOtaUpload);

@@ -222,6 +222,7 @@ static const P4BleRoute P4BLE_ROUTES[] = {
   { "park/control", P4BLE_METHOD_POST, httpParkControlUpdate },
   { "park/summon", P4BLE_METHOD_POST, httpParkSummonAction },
   { "park/uds", P4BLE_METHOD_POST, httpParkUds },
+  { "wifi/recover", P4BLE_METHOD_POST, httpWifiRecover },
   { "system/can-gpio", P4BLE_METHOD_POST, httpCanGpioSet },
   { "features/status", P4BLE_METHOD_GET, httpFeatureStatus },
   { "features/lab", P4BLE_METHOD_POST, httpFeatureLab },
