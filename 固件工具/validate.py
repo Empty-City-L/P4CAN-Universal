@@ -297,24 +297,74 @@ def _check_merged(buf, rpt, target_flash):
                 desc["project_name"], desc["version"], desc["date"],
                 desc["time"], desc["idf_ver"]))
 
-    # otadata
-    if pt.has_ota:
-        ota = pt.by_label("otadata")
-        if ota:
-            entry0 = bytes(buf[ota.offset:ota.offset + 32])
-            if entry0 == b"\xFF" * 32:
-                rpt.add("otadata", "WARN",
-                        "全 0xFF，首次启动会选第一个 ota 分区（通常没问题）")
-            else:
-                import struct
-                seq = struct.unpack_from("<I", bytes(buf), ota.offset)[0]
-                slot = "ota_0" if seq == 1 else ("ota_1" if seq == 2 else
-                                                 ("invalid" if seq == 0 else "seq=%d" % seq))
-                rpt.add("otadata", "PASS", "ota_seq=%d -> 启动 %s" % (seq, slot))
+    # OTA 持续更新能力：这是"能不能一直升级"的判定，不只是"能不能启动"
+    _check_ota_capability(buf, pt, rpt)
 
     # 文件系统分区：先看固件到底有没有链接文件系统，再看内容
     _check_filesystem_partition(buf, pt, rpt, app_off)
     return
+
+
+def _check_ota_capability(buf, pt, rpt):
+    """判定固件能否持续 OTA 更新（双槽 + otadata 才能交替升级、失败可回滚）。"""
+    ota_slots = [e for e in pt.app_entries if e.subtype >= 0x10]
+    ota_slots.sort(key=lambda e: e.offset)
+    otadata = pt.by_label("otadata") or next(
+        (e for e in pt.entries if e.type == 1 and e.subtype == 0), None)
+
+    # 1) 固件是否真的带 OTA 逻辑（只有 app 里找得到 esp_ota_* 才谈得上 OTA）
+    app_off = None
+    for e in pt.app_entries:
+        if len(buf) > e.offset and buf[e.offset] == espimage.MAGIC:
+            app_off = e.offset
+            break
+    app_bytes = b""
+    if app_off is not None:
+        try:
+            app_bytes = bytes(buf[app_off:espimage.EspImage(buf, app_off).image_end])
+        except espimage.ImageError:
+            pass
+    has_ota_code = (b"esp_ota_begin" in app_bytes and
+                    b"esp_ota_get_next_update_partition" in app_bytes)
+
+    if not has_ota_code:
+        rpt.add("OTA 能力", "PASS", "固件不含 OTA 逻辑，无需双槽")
+        return
+
+    # 2) 固件带 OTA，就必须有双槽 + otadata
+    if len(ota_slots) < 2:
+        rpt.add("OTA 能力", "FAIL",
+                "固件带 OTA 但只有 %d 个 OTA 槽 —— 单槽更新失败会变砖，"
+                "无法交替升级/回滚。必须用双槽布局（ota/auto）"
+                % len(ota_slots))
+        return
+
+    if otadata is None:
+        rpt.add("OTA 能力", "FAIL",
+                "有双 OTA 槽但缺 otadata 分区，OTA 无法记录启动槽。"
+                "必须用带 otadata 的布局")
+        return
+
+    # 3) 双槽齐全，模拟 IDF 选槽逻辑
+    seq = None
+    if len(buf) > otadata.offset + 4:
+        head = bytes(buf[otadata.offset:otadata.offset + 32])
+        if head != b"\xFF" * 32:
+            seq = int.from_bytes(head[:4], "little")
+    cur = {1: ota_slots[0], 2: ota_slots[1]}.get(seq, ota_slots[0])
+    nxt = ota_slots[1] if cur is ota_slots[0] else ota_slots[0]
+
+    if seq is None:
+        rpt.add("OTA 能力", "PASS",
+                "双槽完整（%s @0x%X + %s @0x%X）+ otadata；"
+                "首次启动选 %s，之后交替更新" % (
+                    ota_slots[0].label, ota_slots[0].offset,
+                    ota_slots[1].label, ota_slots[1].offset,
+                    ota_slots[0].label))
+    else:
+        rpt.add("OTA 能力", "PASS",
+                "双槽完整 + otadata；当前启动 %s，下次 OTA 写入 %s @0x%X，"
+                "可一直更新且失败可回滚" % (cur.label, nxt.label, nxt.offset))
 
 
 def _check_filesystem_partition(buf, pt, rpt, app_off):

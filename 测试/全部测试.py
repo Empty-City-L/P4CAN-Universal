@@ -227,6 +227,37 @@ def test_dead_zone_no_warn():
     check("结论是可用", rpt.verdict == "可用", rpt.verdict)
 
 
+def test_ota_capability():
+    print("\n== OTA 持续更新能力 ==")
+    if not os.path.isfile(FULL32):
+        print("  跳过")
+        return
+    import tempfile
+    from 固件工具 import validate
+
+    # 双槽的 16MB 包: 应识别为可一直更新
+    dst = os.path.join(tempfile.gettempdir(), "p4fw_ota_ok.bin")
+    convert.convert(FULL32, dst, 0x1000000, "ota")
+    rpt = validate.check_file(dst, 0x1000000)
+    ota_checks = [c for c in rpt.checks if c.name == "OTA 能力"]
+    check("OTA 包有 OTA 能力检查", len(ota_checks) == 1)
+    if ota_checks:
+        check("OTA 包结论通过", ota_checks[0].level == "PASS",
+              ota_checks[0].message)
+        check("OTA 包提到双槽",
+              "双槽" in ota_checks[0].message or "更新" in ota_checks[0].message,
+              ota_checks[0].message)
+
+    # 单槽的 16MB 包: 应警告不能更新
+    single = os.path.join(tempfile.gettempdir(), "p4fw_ota_single.bin")
+    convert.convert(FULL32, single, 0x1000000, "single")
+    rpt2 = validate.check_file(single, 0x1000000)
+    ota2 = [c for c in rpt2.checks if c.name == "OTA 能力"]
+    check("single 布局被识别为不能 OTA",
+          bool(ota2) and ota2[0].level == "FAIL",
+          [c.message for c in ota2])
+
+
 def test_corruption_detected():
     print("\n== 篡改能被抓出来 ==")
     if not os.path.isfile(OTA32):
@@ -269,6 +300,7 @@ def main():
              test_filesystem_detection, test_auto_layout, test_24_sizes,
              test_ota_image_convert,
              test_validate_catches_overflow, test_validate_passes_converted,
+             test_dead_zone_no_warn, test_ota_capability,
              test_corruption_detected, test_byte3_only]
     print("=" * 60)
     print("P4CAN-FwTool 回归测试")
