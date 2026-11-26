@@ -10,9 +10,6 @@
   4. 重算镜像的 appended sha256
   5. 输出，并把所有改动记进 report
 """
-import hashlib
-import struct
-
 from . import espimage
 from . import partition
 
@@ -95,7 +92,7 @@ def _scan_layout(buf):
     return info
 
 
-def convert(src_path, dst_path, target_size, layout_name="ota",
+def convert(src_path, dst_path, target_size, layout_name="auto",
             patch_bootloader=True, flash_freq="80MHz", flash_mode=None):
     """把 src_path 转成 target_size 字节的 merged bin 写到 dst_path。
 
@@ -121,13 +118,10 @@ def convert(src_path, dst_path, target_size, layout_name="ota",
             "固件数据到 0x%X，超出目标容量 0x%X，无法装下"
             % (info["data_end"], target_size))
 
-    size_name = espimage.FLASH_SIZES.get(target_size.bit_length() - 21, None)
-    if target_size not in (0x100000, 0x200000, 0x400000, 0x800000,
-                           0x1000000, 0x2000000, 0x4000000, 0x8000000):
-        raise ConvertError("不支持的目标容量: 0x%X" % target_size)
-    target_size_label = espimage.FLASH_SIZES[
-        {0x100000: 0x0, 0x200000: 0x1, 0x400000: 0x2, 0x800000: 0x3,
-         0x1000000: 0x4, 0x2000000: 0x5, 0x4000000: 0x6, 0x8000000: 0x7}[target_size]]
+    try:
+        target_size_label = espimage.size_label_for(target_size)
+    except ValueError as exc:
+        raise ConvertError(str(exc))
 
     # ---- 1. 镜像头 flash 配置 ----
     for tag, img in (("bootloader", boot), ("app", app)):
@@ -140,10 +134,16 @@ def convert(src_path, dst_path, target_size, layout_name="ota",
                        img.flash_mode, img.flash_size, img.flash_freq))
 
     # ---- 2. 重建分区表 ----
-    new_pt = partition.layout(layout_name, target_size)
-    errors, _ = new_pt.check()
-    if errors:
-        raise ConvertError("生成的分区表不合法: %s" % "; ".join(errors))
+    try:
+        if layout_name == "auto":
+            new_pt = partition.auto_layout(
+                target_size, app_size_hint=app.total_length)
+        else:
+            new_pt = partition.layout(layout_name, target_size)
+    except partition.PartitionError as exc:
+        raise ConvertError(
+            "%s\n提示：目标 %s 用 %s 布局装不下，试试 --layout auto / ota-small / single"
+            % (exc, target_size_label, layout_name))
     new_pt.write_to(buf, pt.table_offset)
     report.act("分区表重建为 layout=%s，%d 项，末尾 0x%X" % (
         layout_name, len(new_pt.entries), new_pt.flash_required))
@@ -181,9 +181,10 @@ def convert_ota_image(src_path, dst_path, target_size, flash_freq="80MHz"):
         buf = bytearray(fh.read())
 
     img = espimage.EspImage(buf, 0)
-    label = espimage.FLASH_SIZES[
-        {0x100000: 0x0, 0x200000: 0x1, 0x400000: 0x2, 0x800000: 0x3,
-         0x1000000: 0x4, 0x2000000: 0x5, 0x4000000: 0x6, 0x8000000: 0x7}[target_size]]
+    try:
+        label = espimage.size_label_for(target_size)
+    except ValueError as exc:
+        raise ConvertError(str(exc))
 
     report = ConversionReport()
     report.source = src_path

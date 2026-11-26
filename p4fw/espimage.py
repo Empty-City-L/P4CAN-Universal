@@ -34,6 +34,25 @@ FLASH_SIZES = {
     0x4: "16MB", 0x5: "32MB", 0x6: "64MB", 0x7: "128MB",
 }
 FLASH_SIZE_CODES = {v: k for k, v in FLASH_SIZES.items()}
+
+# 容量字节数 -> 镜像头 size code
+BYTES_TO_SIZE_CODE = {
+    0x100000: 0x0, 0x200000: 0x1, 0x400000: 0x2, 0x800000: 0x3,
+    0x1000000: 0x4, 0x2000000: 0x5, 0x4000000: 0x6, 0x8000000: 0x7,
+}
+SIZE_CODE_TO_BYTES = {v: k for k, v in BYTES_TO_SIZE_CODE.items()}
+
+
+def size_code_for(bytes_size):
+    """容量字节数 -> size code；不认识就抛 ValueError。"""
+    if bytes_size not in BYTES_TO_SIZE_CODE:
+        raise ValueError(
+            "不支持的 flash 容量 0x%X（支持 1/2/4/8/16/32/64/128 MB）" % bytes_size)
+    return BYTES_TO_SIZE_CODE[bytes_size]
+
+
+def size_label_for(bytes_size):
+    return FLASH_SIZES[size_code_for(bytes_size)]
 FLASH_FREQS = {0x0: "40MHz", 0x1: "26MHz", 0x2: "20MHz", 0xF: "80MHz", 0x4: "80MHz"}
 FLASH_FREQ_CODES = {"40MHz": 0x0, "26MHz": 0x1, "20MHz": 0x2, "80MHz": 0xF}
 

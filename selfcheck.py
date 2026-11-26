@@ -5,11 +5,10 @@
 """
 import os
 import sys
-import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from p4fw import espimage, flasher, partition, validate
+from p4fw import espimage, flasher, partition
 
 
 def line(msg):
@@ -92,7 +91,8 @@ def main():
     line("[6] 分区表布局")
     for name in partition.LAYOUT_NAMES:
         try:
-            pt = partition.layout(name, 0x1000000)
+            pt = (partition.auto_layout(0x1000000, app_size_hint=0x180000)
+                  if name == "auto" else partition.layout(name, 0x1000000))
             errs, _ = pt.check()
             line("    %-10s %d 项 末尾 0x%08X %s" % (
                 name, len(pt.entries), pt.flash_required,

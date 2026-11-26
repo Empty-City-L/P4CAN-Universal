@@ -47,9 +47,13 @@ python main.py --help     # 命令行
 
 | 布局 | app 槽位 | 文件区 | 适用 |
 |---|---|---|---|
-| `ota` | app0 + app1 各 4.5MB | 剩余全部给 ffat | **推荐**，保留 OTA 能力 |
-| `single` | factory 4.5MB | 剩余全部给 ffat | 不需要 OTA，想要更大文件区 |
-| `ota-small` | app0 + app1 各 2MB | 剩余给 ffat | 8MB 或更小的板子 |
+| `auto` | 自适应（单槽上限 4.5MB） | 剩余全部给 ffat | **默认**，任意容量都装得下 |
+| `ota` | app0 + app1 各 4.5MB | 剩余给 ffat | 固定双槽，需要 ≥16MB |
+| `single` | factory 4.5MB | 剩余给 ffat | 不需要 OTA |
+| `ota-small` | app0 + app1 各 2MB | 剩余给 ffat | 8MB 板子 |
+
+`auto` 会按目标容量和镜像实际长度算槽位，装不下直接报错并提示换布局，
+不会生成越界的表。16MB 下 `auto` 与 `ota` 结果完全一致。
 
 ### 体检页
 
@@ -153,7 +157,7 @@ python selfcheck.py
 python tests\test_all.py
 ```
 
-用真实固件跑 46 项断言，覆盖：
+用真实固件跑 56 项断言，覆盖：
 
 - 镜像解析（段、chip、校验和、sha256、app_desc）
 - 分区表解析（MD5、合法性、双 OTA 识别）
@@ -162,8 +166,10 @@ python tests\test_all.py
 - 体检能否抓出「分区越界」这类问题
 - 篡改一个字节后能否被检出，修复后能否恢复自洽
 - 只改 1 字节（flash size）是否也要重算哈希
+- auto 布局在 4/8/16/32MB 下都合法，且 16MB 结果与已验证方案字节一致
+- 装不下时是否明确报错而非生成越界表
 
-当前状态：**46 通过 / 0 失败**。
+当前状态：**56 通过 / 0 失败**。
 
 ---
 

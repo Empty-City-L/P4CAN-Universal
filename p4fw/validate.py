@@ -93,10 +93,6 @@ class Report(object):
 
 # --------------------------------------------------------------------------
 
-def identify_toolchain_addon():
-    return None
-
-
 def check_file(path, target_flash=None, verbose=True):
     with open(path, "rb") as fh:
         buf = bytearray(fh.read())
@@ -126,8 +122,8 @@ def check_file(path, target_flash=None, verbose=True):
     rpt.add("数据范围", "PASS" if last > 0 else "FAIL",
             "0x%X .. 0x%X（其余为 0xFF 填充）" % (first, last))
 
-    # ---- 容量匹配 ----
-    if target_flash:
+    # ---- 容量匹配（只对整包有意义；裸镜像写到分区里，大小由分区决定）----
+    if target_flash and rpt.info.get("type", "").startswith("整包"):
         if len(buf) > target_flash:
             rpt.add("容量匹配", "FAIL",
                     "文件 %d B 大于目标 flash %d B" % (len(buf), target_flash))
@@ -136,7 +132,11 @@ def check_file(path, target_flash=None, verbose=True):
                     "文件 %d B 小于目标 flash %d B，写入后剩余区域保持原值"
                     % (len(buf), target_flash))
         else:
-            rpt.add("容量匹配", "PASS", "文件大小与目标 flash 一致 (%d B)" % target_flash)
+            rpt.add("容量匹配", "PASS",
+                    "文件大小与目标 flash 一致 (%d B)" % target_flash)
+    elif target_flash:
+        rpt.add("容量匹配", "PASS",
+                "裸镜像 %d B，目标 flash %d B，写入指定分区" % (len(buf), target_flash))
     return rpt
 
 
@@ -167,8 +167,7 @@ def _check_single_image(buf, rpt, target_flash):
 
     # flash size 与目标是否一致
     if target_flash:
-        want_code = {0x100000: 0x0, 0x200000: 0x1, 0x400000: 0x2, 0x800000: 0x3,
-                     0x1000000: 0x4, 0x2000000: 0x5}[target_flash]
+        want_code = espimage.size_code_for(target_flash)
         if img.flash_size_code == want_code:
             rpt.add("头 flash size", "PASS", "%s 与目标一致" % img.flash_size)
         else:
@@ -253,8 +252,7 @@ def _check_merged(buf, rpt, target_flash):
                     "OK" if boot.checksum_ok else "不符",
                     "OK" if boot.hash_ok else ("不符" if boot.hash_ok is False else "无")))
         if target_flash:
-            want = {0x100000: 0x0, 0x200000: 0x1, 0x400000: 0x2,
-                    0x800000: 0x3, 0x1000000: 0x4, 0x2000000: 0x5}[target_flash]
+            want = espimage.size_code_for(target_flash)
             if boot.flash_size_code != want:
                 rpt.add("bootloader 头 size", "WARN",
                         "写的是 %s，目标 %s" % (

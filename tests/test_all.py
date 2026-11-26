@@ -5,7 +5,6 @@
 """
 import hashlib
 import os
-import subprocess
 import sys
 import tempfile
 
@@ -100,6 +99,34 @@ def test_convert_16mb():
     check("app 数据未被改动",
           bytes(out[0x10000 + 0x18:0x10000 + 0x7AA84]) ==
           bytes(open(FULL32, "rb").read()[0x10000 + 0x18:0x10000 + 0x7AA84]))
+
+
+def test_auto_layout():
+    print("\n== auto 布局自适应 ==")
+    for size in (0x2000000, 0x1000000, 0x800000, 0x400000):
+        pt = partition.auto_layout(size, app_size_hint=1521920)
+        errs, _ = pt.check()
+        check("%s auto 布局合法" % hex(size), not errs, errs)
+        check("%s auto 末尾不越界" % hex(size), pt.flash_required <= size,
+              hex(pt.flash_required))
+
+    # 16MB auto 必须与已验证方案完全等价
+    import tempfile
+    if os.path.isfile(FULL32):
+        dst = os.path.join(tempfile.gettempdir(), "p4fw_auto16.bin")
+        convert.convert(FULL32, dst, 0x1000000, "auto")
+        with open(dst, "rb") as fh:
+            data = fh.read()
+        check("16MB auto 与已知方案字节一致",
+              hashlib.sha256(data).hexdigest() ==
+              "46c699f8fb5280ccc7446eb78dca3250c8480e037eca41172678cebf891ee438")
+
+    # 装不下要明确报错
+    try:
+        partition.layout("ota", 0x400000)
+        check("4MB 用 ota 应报错", False, "没有抛异常")
+    except partition.PartitionError:
+        check("4MB 用 ota 明确报错", True)
 
 
 def test_24_sizes():
@@ -198,7 +225,7 @@ def test_byte3_only():
 
 def main():
     tests = [test_image_parse, test_partition_parse, test_convert_16mb,
-             test_24_sizes, test_ota_image_convert,
+             test_auto_layout, test_24_sizes, test_ota_image_convert,
              test_validate_catches_overflow, test_validate_passes_converted,
              test_corruption_detected, test_byte3_only]
     print("=" * 60)

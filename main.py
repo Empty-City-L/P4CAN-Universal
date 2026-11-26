@@ -144,7 +144,7 @@ def main():
     p.add_argument("src")
     p.add_argument("dst")
     p.add_argument("--flash", required=True)
-    p.add_argument("--layout", default="ota", choices=partition.LAYOUT_NAMES)
+    p.add_argument("--layout", default="auto", choices=partition.LAYOUT_NAMES)
     p.add_argument("--force-merged", action="store_true")
     p.set_defaults(func=cmd_convert)
 
@@ -153,7 +153,7 @@ def main():
     p.add_argument("dst")
     p.add_argument("--flash", required=True)
     p.set_defaults(func=lambda a: cmd_convert(argparse.Namespace(
-        src=a.src, dst=a.dst, flash=a.flash, layout="ota", force_merged=False)))
+        src=a.src, dst=a.dst, flash=a.flash, layout="auto", force_merged=False)))
 
     p = sub.add_parser("ports", help="列串口")
     p.set_defaults(func=cmd_ports)

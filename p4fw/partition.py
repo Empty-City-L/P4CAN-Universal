@@ -147,7 +147,6 @@ class PartitionTable(object):
     def check(self):
         """返回 (errors, warnings) 列表。"""
         errors, warnings = [], []
-        required = self.flash_required
 
         # 1) 重叠
         ordered = sorted(self.entries, key=lambda e: e.offset)
@@ -231,13 +230,43 @@ def _e(label, ptype, subtype, offset, size_mb=None, size=None):
 
 
 def layout(name, flash_size=0x1000000):
-    """生成预置分区表。
+    """生成预置分区表；装不下就抛 PartitionError，绝不返回越界的表。
 
     name: 'ota'      双 OTA + 剩余 fat
           'single'   单 factory + 剩余 fat
           'ota-small' 小容量（8MB）
     """
     mb = flash_size
+    if name == "auto":
+        return auto_layout(mb)
+    table = _layout_raw(name, mb)
+    _assert_fits(table, name, mb)
+    return table
+
+
+def _assert_fits(table, name, flash_size):
+    for entry in table.entries:
+        if entry.size <= 0:
+            raise PartitionError(
+                "布局 %s 在 %s 下装不下：%s 大小算出来是 %d 字节。"
+                "换用更小的布局（如 ota-small / single）或增大容量。"
+                % (name, _fmt(flash_size), entry.label, entry.size))
+        if entry.end > flash_size:
+            raise PartitionError(
+                "布局 %s 在 %s 下越界：%s 结束于 0x%X，超出 flash 0x%X。"
+                "换用更小的布局（如 ota-small / single）或增大容量。"
+                % (name, _fmt(flash_size), entry.label, entry.end, flash_size))
+    errors, _ = table.check()
+    if errors:
+        raise PartitionError("布局 %s 在 %s 下不合法：%s"
+                             % (name, _fmt(flash_size), "; ".join(errors)))
+
+
+def _fmt(bytes_size):
+    return "%.0fMB" % (bytes_size / 1048576.0) if bytes_size % 1048576 == 0         else "0x%X" % bytes_size
+
+
+def _layout_raw(name, mb):
 
     if name == "ota":
         # nvs 20K, otadata 8K, app0 4.5M, app1 4.5M, fat 剩余-64K, coredump 64K
@@ -245,7 +274,6 @@ def layout(name, flash_size=0x1000000):
         app0 = 0x10000
         app1 = app0 + app_size
         fat = app1 + app_size
-        fat_size = (mb - 0x10000 - fat) & ~0xFFF   # 留 64K 给 coredump
         coredump = mb - 0x10000
         return PartitionTable([
             _e("nvs", 1, 0x02, 0x9000, size=0x5000),
@@ -284,4 +312,61 @@ def layout(name, flash_size=0x1000000):
     raise PartitionError("未知布局: %s" % name)
 
 
-LAYOUT_NAMES = ["ota", "single", "ota-small"]
+def auto_layout(mb, app_size_hint=None, prefer="ota"):
+    """按容量自动算布局，保证不越界。app 槽大小取「装得下的最大值」。
+
+    app_size_hint: 已知镜像长度，用来保证至少能装下它。
+    """
+    app0 = 0x10000               # nvs + otadata 占住前 64K
+    coredump = 0x10000
+    fat_min = 0x80000            # 给文件区至少留 512K
+    tail = coredump + fat_min
+
+    usable = mb - app0 - tail
+    if usable < 0x80000:
+        raise PartitionError(
+            "flash 太小（%s），连一个 512K 的 app 槽都放不下" % _fmt(mb))
+
+    slot_cap = 0x480000          # 单个 app 槽上限 4.5MB，与常见的 app5M 方案一致
+
+    def slot_for(dual):
+        raw = usable // (2 if dual else 1)
+        return min(raw, slot_cap) & ~0xFFFF     # 64K 对齐
+
+    dual = prefer in ("ota", "ota-small")
+    slot = slot_for(dual)
+
+    if app_size_hint:
+        need = (app_size_hint + 0xFFFF) & ~0xFFFF
+        if need > slot:
+            if dual and need <= slot_for(False):
+                dual = False
+                slot = slot_for(False)
+            else:
+                raise PartitionError(
+                    "镜像 %d B 需要至少 %d B 的 app 槽；%s 上最多只能给 %d B"
+                    % (app_size_hint, need, _fmt(mb), slot))
+
+    entries = [_e("nvs", 1, 0x02, 0x9000, size=0x5000),
+               _e("otadata", 1, 0x00, 0xE000, size=0x2000)]
+    if dual:
+        entries.append(_e("app0", 0, 0x10, app0, size=slot))
+        entries.append(_e("app1", 0, 0x11, app0 + slot, size=slot))
+        fat_start = app0 + 2 * slot
+    else:
+        entries.append(_e("factory", 0, 0x00, app0, size=slot))
+        fat_start = app0 + slot
+
+    fat_size = ((mb - coredump) - fat_start) & ~0xFFF
+    if fat_size < 0x10000:
+        raise PartitionError(
+            "布局 auto 在 %s 下没有空间留给文件区（只剩 %d B）" % (_fmt(mb), fat_size))
+    entries.append(_e("ffat", 1, 0x81, fat_start, size=fat_size))
+    entries.append(_e("coredump", 1, 0x03, mb - coredump, size=coredump))
+
+    table = PartitionTable(entries)
+    _assert_fits(table, "auto", mb)
+    return table
+
+
+LAYOUT_NAMES = ["auto", "ota", "single", "ota-small"]

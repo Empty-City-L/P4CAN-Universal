@@ -14,7 +14,6 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from . import convert
-from . import espimage
 from . import flasher
 from . import partition
 from . import validate
@@ -135,11 +134,11 @@ class App(tk.Tk):
         cb.bind("<<ComboboxSelected>>", lambda e: self._auto_suggest_dst())
 
         ttk.Label(f, text="分区布局").grid(row=6, column=0, sticky="e", padx=6, pady=4)
-        self.cv_layout = tk.StringVar(value="ota")
+        self.cv_layout = tk.StringVar(value="auto")
         lay = ttk.Combobox(f, textvariable=self.cv_layout,
-                           values=["ota", "single", "ota-small"], state="readonly", width=12)
+                           values=partition.LAYOUT_NAMES, state="readonly", width=12)
         lay.grid(row=6, column=1, sticky="w")
-        ttk.Label(f, text="ota = 双槽 OTA（推荐）    single = 单 app，文件区更大    ota-small = 小容量",
+        ttk.Label(f, text="auto = 按容量自适应（推荐）  ota = 双槽 4.5MB  single = 单 app  ota-small = 小槽位",
                   style="Hint.TLabel").grid(row=6, column=2, columnspan=2, sticky="w")
 
         ttk.Label(f, text="镜像类型").grid(row=7, column=0, sticky="e", padx=6, pady=4)
@@ -384,10 +383,9 @@ class App(tk.Tk):
                 self.cv_size.get(), layout, "整包" if is_merged else "裸镜像"))
 
             if is_merged:
-                report, pt = convert.convert(src, dst, target, layout)
+                report, _pt = convert.convert(src, dst, target, layout)
             else:
                 report = convert.convert_ota_image(src, dst, target)
-                pt = None
             self.log(report.to_text())
             return dst, is_merged
 
@@ -586,7 +584,6 @@ class App(tk.Tk):
 
     def _do_selfcheck(self):
         def job():
-            import importlib
             results = []
             esp = flasher.find_esptool()
             results.append(("esptool", bool(esp), esp or "未找到"))
@@ -599,7 +596,8 @@ class App(tk.Tk):
             results.append(("串口", bool(ports),
                             ", ".join(p["device"] for p in ports) or "无"))
             for name in partition.LAYOUT_NAMES:
-                pt = partition.layout(name, 0x1000000)
+                pt = (partition.auto_layout(0x1000000, app_size_hint=0x180000)
+                      if name == "auto" else partition.layout(name, 0x1000000))
                 errs, _ = pt.check()
                 results.append(("布局 " + name, not errs,
                                 "末尾 0x%X" % pt.flash_required if not errs
@@ -628,9 +626,11 @@ class App(tk.Tk):
             port = self._current_port()
             info = flasher.probe(port, esptool=self.esptool)
             size = info.get("flash_size", 0x1000000)
-            dst = os.path.join(
-                os.path.dirname(self.fl_file.get() or os.getcwd()),
-                "flash_backup_0x%X.bin" % size)
+            src = self.fl_file.get()
+            base_dir = os.path.dirname(src) if src else os.getcwd()
+            if not base_dir:
+                base_dir = os.getcwd()
+            dst = os.path.join(base_dir, "flash_backup_0x%X.bin" % size)
             flasher.read_flash(port, 0, size, dst, esptool=self.esptool)
             return dst, size
 

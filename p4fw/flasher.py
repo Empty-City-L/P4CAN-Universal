@@ -8,9 +8,6 @@ import subprocess
 import sys
 import time
 
-from . import espimage
-from . import partition
-
 
 # --------------------------------------------------------------------------
 # 找工具
@@ -52,10 +49,12 @@ def _cmd_prefix(esptool):
     return [esptool]
 
 
-def run(args, esptool=None, timeout=300):
+def run(args, esptool=None, timeout=300, chip=None):
     esptool = esptool or find_esptool()
     if not esptool:
         raise RuntimeError("找不到 esptool，请安装 esptool 或在设置里指定路径")
+    if chip:
+        args = ["--chip", chip] + list(args)
     cmd = _cmd_prefix(esptool) + args
     proc = subprocess.run(cmd, capture_output=True, text=True,
                           timeout=timeout, errors="replace")
@@ -206,7 +205,6 @@ def monitor(port, seconds=12, baud=115200, reset=True):
         import serial
     except Exception as exc:
         raise RuntimeError("需要 pyserial 才能抓日志: %s" % exc)
-    import serial
 
     ser = serial.Serial(port, baud, timeout=0.2)
     try:
