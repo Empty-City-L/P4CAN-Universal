@@ -262,7 +262,7 @@ def layout(name, flash_size=0x1000000):
         return PartitionTable([
             _e("nvs", 1, 0x02, 0x9000, size=0x5000),
             _e("factory", 0, 0x00, 0x10000, size=app_size),
-            _e("ffat", 1, 0x81, fat, size=(mb - 0x10000 - fat)),
+            _e("ffat", 1, 0x81, fat, size=((mb - fat) & ~0xFFF)),
         ])
 
     if name == "ota-small":

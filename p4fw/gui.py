@@ -40,6 +40,7 @@ class App(tk.Tk):
         self.minsize(900, 620)
 
         self.log_queue = queue.Queue()
+        self.done_queue = queue.Queue()   # 后台线程 -> 主线程的结果投递
         self.busy = False
         self.esptool = flasher.find_esptool()
 
@@ -256,6 +257,7 @@ class App(tk.Tk):
                                     command=self._do_flash)
         self.btn_flash.pack(side="left")
         ttk.Button(btns, text="备份当前 flash", command=self._do_backup).pack(side="left", padx=8)
+        ttk.Button(btns, text="自检", command=self._do_selfcheck).pack(side="left")
 
         self.fl_verdict = ttk.Label(f, text="", style="Verdict.TLabel")
         self.fl_verdict.pack(anchor="w", pady=(12, 0))
@@ -272,6 +274,7 @@ class App(tk.Tk):
         self.log_queue.put((msg, tag))
 
     def _poll_log(self):
+        # 日志
         try:
             while True:
                 msg, tag = self.log_queue.get_nowait()
@@ -279,7 +282,14 @@ class App(tk.Tk):
                 self.log_text.see("end")
         except queue.Empty:
             pass
-        self.after(80, self._poll_log)
+        # 后台任务结果（必须在主线程完成，不能从子线程碰 tk）
+        try:
+            while True:
+                result, err, on_done = self.done_queue.get_nowait()
+                self._finish(result, err, on_done)
+        except queue.Empty:
+            pass
+        self.after(60, self._poll_log)
 
     def _clear_log(self):
         self.log_text.delete("1.0", "end")
@@ -301,7 +311,7 @@ class App(tk.Tk):
                 err = None
             except Exception as exc:      # noqa: BLE001
                 result, err = None, exc
-            self.after(0, lambda: self._finish(result, err, on_done))
+            self.done_queue.put((result, err, on_done))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -571,6 +581,45 @@ class App(tk.Tk):
                 self.log("启动日志判定: 异常 -> %s" % "；".join(notes), "fail")
             else:
                 self.log("启动日志判定: 无法判定 -> %s" % "；".join(notes), "warn")
+
+        self._run_bg(job, done)
+
+    def _do_selfcheck(self):
+        def job():
+            import importlib
+            results = []
+            esp = flasher.find_esptool()
+            results.append(("esptool", bool(esp), esp or "未找到"))
+            try:
+                import serial
+                results.append(("pyserial", True, serial.__version__))
+            except Exception:
+                results.append(("pyserial", False, "缺失（只影响抓日志）"))
+            ports = flasher.list_ports()
+            results.append(("串口", bool(ports),
+                            ", ".join(p["device"] for p in ports) or "无"))
+            for name in partition.LAYOUT_NAMES:
+                pt = partition.layout(name, 0x1000000)
+                errs, _ = pt.check()
+                results.append(("布局 " + name, not errs,
+                                "末尾 0x%X" % pt.flash_required if not errs
+                                else "; ".join(errs)))
+            return results
+
+        def done(results):
+            self.log("")
+            self.log("=" * 50, "head")
+            self.log("自检", "head")
+            bad = 0
+            for name, okflag, detail in results:
+                tag = "pass" if okflag else "fail"
+                if not okflag:
+                    bad += 1
+                self.log("  %s %-16s %s" % ("[ OK ]" if okflag else "[FAIL]",
+                                            name, detail), tag)
+            self.log("自检%s" % ("通过" if not bad else "发现 %d 项问题" % bad),
+                     "pass" if not bad else "fail")
+            self._set_status("自检完成")
 
         self._run_bg(job, done)
 

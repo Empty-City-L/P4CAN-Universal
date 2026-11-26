@@ -129,6 +129,24 @@ ESP 镜像的完整性靠两层，工具会把两层都维持自洽：
 
 ---
 
+## 自检
+
+第一次用先跑一遍，确认环境齐全：
+
+```bash
+double-click 启动.bat  →  烧录页  →  自检
+```
+
+或命令行：
+
+```bash
+python selfcheck.py
+```
+
+会检查 Python / esptool / pyserial / 串口 / 内置镜像往返转换 / 三种布局合法性。
+
+---
+
 ## 回归测试
 
 ```bash
