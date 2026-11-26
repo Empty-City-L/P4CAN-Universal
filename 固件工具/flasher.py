@@ -165,6 +165,42 @@ def read_flash(port, offset, size, dst, baud=921600, esptool=None):
     return out
 
 
+def read_partition_table(port, baud=460800, esptool=None):
+    """从设备 0x8000 读分区表并解析。返回 PartitionTable。"""
+    import tempfile
+    from . import partition
+
+    tmp = os.path.join(tempfile.gettempdir(), "p4fw_dev_pt.bin")
+    if os.path.exists(tmp):
+        os.remove(tmp)
+    read_flash(port, 0x8000, 0x1000, tmp, baud, esptool)
+    with open(tmp, "rb") as fh:
+        blob = bytearray(fh.read())
+    return partition.PartitionTable.parse(blob, 0)
+
+
+def detect_app_offset(port, baud=460800, esptool=None):
+    """找出「应该写 app 的那个分区」的偏移。
+
+    优先 ota_0，其次 factory，再其次第一个 app 分区。
+    返回 (offset, label)；读不到分区表时返回 (0x10000, '默认')。
+    """
+    try:
+        table = read_partition_table(port, baud, esptool)
+    except Exception:
+        return 0x10000, "默认(读不到分区表)"
+
+    # 先按 subtype 找（label 可能被改成 app0/app1，但 subtype 是 0x10/0x00）
+    for want_sub, name in ((0x10, "ota_0"), (0x00, "factory")):
+        for entry in table.app_entries:
+            if entry.subtype == want_sub:
+                return entry.offset, "%s(%s)" % (entry.label, name)
+    apps = table.app_entries
+    if apps:
+        return apps[0].offset, apps[0].label
+    return 0x10000, "默认(无 app 分区)"
+
+
 def readback_check(port, offset, path, baud=921600, esptool=None):
     """回读并与本地文件逐字节比对，返回 (ok, detail)。"""
     import tempfile

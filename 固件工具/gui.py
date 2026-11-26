@@ -502,11 +502,32 @@ class App(tk.Tk):
             self.fl_offset.set("0x10000")
             self.fl_erase.set(False)
             self.log("识别为裸镜像，已切到『只写 app』模式，偏移 0x10000")
+            self._detect_offset_from_device()
         else:
             self.fl_mode.set("full")
             self.fl_offset.set("0x0")
             self.fl_erase.set(True)
             self.log("识别为整包，已切到『整片写入』模式，偏移 0x0")
+
+    def _detect_offset_from_device(self):
+        """连设备读分区表，把偏移对齐到真实的 ota_0 / factory。失败就保持默认。"""
+        try:
+            port = self._current_port()
+        except Exception:
+            self.log("  未选串口，偏移沿用 0x10000（可点『探片』自动确认）")
+            return
+
+        def job():
+            return flasher.detect_app_offset(port, esptool=self.esptool)
+
+        def done(res):
+            offset, label = res
+            self.fl_offset.set("0x%X" % offset)
+            self.log("  设备分区表: app 应写到 %s @0x%X" % (label, offset), "pass")
+            if label.startswith("默认"):
+                self.log("  （读分区表失败，使用默认偏移）", "warn")
+
+        self._run_bg(job, done)
 
     def _flash_mode_changed(self):
         if self.fl_mode.get() == "full":

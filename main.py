@@ -104,13 +104,18 @@ def cmd_probe(args):
 
 
 def cmd_flash(args):
+    offset = int(args.offset, 0)
+    if args.auto_offset:
+        off, label = flasher.detect_app_offset(args.port)
+        print("设备分区表定位: %s @0x%X" % (label, off))
+        offset = off
     print("烧录前体检…")
     rpt = validate.check_file(args.file, None)
     print(rpt.to_text())
     if rpt.failures:
         print("\n体检不通过，已中止")
         sys.exit(2)
-    steps = flasher.flash(args.port, [(int(args.offset, 0), args.file)],
+    steps = flasher.flash(args.port, [(offset, args.file)],
                           baud=args.baud, erase=args.erase,
                           verify=not args.no_verify,
                           progress=lambda m: print("  " + m))
@@ -165,7 +170,9 @@ def main():
     p = sub.add_parser("flash", help="烧录")
     p.add_argument("port")
     p.add_argument("file")
-    p.add_argument("--offset", default="0x0")
+    p.add_argument("--offset", default="0x0", help="写入偏移；写 app 用 0x10000")
+    p.add_argument("--auto-offset", action="store_true",
+                   help="连设备读分区表，自动定位 app 分区偏移")
     p.add_argument("--baud", type=int, default=921600)
     p.add_argument("--erase", action="store_true")
     p.add_argument("--no-verify", action="store_true")
