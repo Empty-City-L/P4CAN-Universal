@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+*.pyo
+build/
+dist/
+*.egg-info/
+
+# 固件二进制（体积大，不入库）
+*.bin
+*.elf
+*.map
+samples/*.bin
+
+# 临时
+*.log
+readback*.bin
+flash_backup_*.bin
