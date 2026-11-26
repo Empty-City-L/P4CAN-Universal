@@ -280,7 +280,6 @@ def _check_merged(buf, rpt, target_flash):
                     "OK" if app.checksum_ok else "不符",
                     "OK" if app.hash_ok else ("不符" if app.hash_ok is False else "无")))
         # app 是否装得下分区
-        entry = pt.by_label(entry_label := rpt.info["app"].split()[0]) if False else None
         for e in pt.app_entries:
             if e.offset == app_off:
                 if app.total_length > e.size:
