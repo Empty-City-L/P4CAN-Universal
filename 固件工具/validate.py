@@ -188,6 +188,42 @@ def _check_single_image(buf, rpt, target_flash):
             rpt.add("secure version", "WARN",
                     "secure_version=%d，若设备 eFuse 已烧高版本会被拒" % desc["secure_version"])
 
+    # 裸镜像没有分区表，但 app 自身的能力/依赖同样要说清楚
+    _check_app_capabilities(bytes(buf[:img.image_end]), img, rpt)
+
+
+def _check_app_capabilities(app_bytes, img, rpt):
+    """裸镜像专属：说明 app 自身的 OTA / 文件系统依赖与最小分区要求。
+
+    这些检查不需要分区表，所以裸镜像和整包都能给；整包多出来的是
+    「分区表 / bootloader / 槽位 / otadata / 越界」那些物理上只有整包才有的项。
+    """
+    if not app_bytes:
+        return
+
+    # 1) OTA 逻辑
+    has_ota = (b"esp_ota_begin" in app_bytes and
+               b"esp_ota_get_next_update_partition" in app_bytes)
+    if has_ota:
+        rpt.add("OTA 逻辑", "PASS",
+                "固件带 OTA；目标分区表必须有 2 个 OTA 槽 + otadata 才能持续更新")
+    else:
+        rpt.add("OTA 逻辑", "PASS", "固件不含 OTA 逻辑，单槽 factory 即可")
+
+    # 2) 文件系统依赖
+    linked = filesystem.linked_filesystems(app_bytes)
+    if linked:
+        rpt.add("文件系统依赖", "PASS",
+                "app 链接了 %s；目标分区表需提供对应数据分区，否则挂载失败" %
+                "、".join(linked))
+    else:
+        rpt.add("文件系统依赖", "PASS", "app 未链接文件系统，不需要额外数据分区")
+
+    # 3) 最小 app 分区
+    rpt.add("最小 app 分区", "PASS",
+            "app 占 %d B (%.2f MiB)，目标 app 分区至少要有这么大" %
+            (img.total_length, img.total_length / 1048576.0))
+
 
 def _check_merged(buf, rpt, target_flash):
     # 分区表

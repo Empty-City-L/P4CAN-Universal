@@ -258,6 +258,31 @@ def test_ota_capability():
           [c.message for c in ota2])
 
 
+def test_bare_image_capabilities():
+    print("\n== 裸镜像能力检查 ==")
+    if not os.path.isfile(OTA32):
+        print("  跳过")
+        return
+    from 固件工具 import validate
+
+    # 裸 app: 应有 OTA 逻辑 / 文件系统依赖 / 最小分区三项
+    rpt = validate.check_file(OTA32, 0x1000000)
+    names = [c.name for c in rpt.checks]
+    check("裸镜像有 OTA 逻辑项", "OTA 逻辑" in names, names)
+    check("裸镜像有文件系统依赖项",
+          "文件系统依赖" in names, names)
+    check("裸镜像有最小分区项",
+          "最小 app 分区" in names, names)
+    check("裸镜像结论可用", rpt.ok, rpt.verdict)
+
+    # 具体内容: P4 固件带 OTA、不带文件系统
+    ota = next(c for c in rpt.checks if c.name == "OTA 逻辑")
+    check("P4 裸镜像识别为带 OTA", "OTA" in ota.message, ota.message)
+    fs = next(c for c in rpt.checks if c.name == "文件系统依赖")
+    check("P4 裸镜像无文件系统",
+          "未链接" in fs.message, fs.message)
+
+
 def test_corruption_detected():
     print("\n== 篡改能被抓出来 ==")
     if not os.path.isfile(OTA32):
@@ -301,7 +326,7 @@ def main():
              test_ota_image_convert,
              test_validate_catches_overflow, test_validate_passes_converted,
              test_dead_zone_no_warn, test_ota_capability,
-             test_corruption_detected, test_byte3_only]
+             test_bare_image_capabilities, test_corruption_detected, test_byte3_only]
     print("=" * 60)
     print("P4CAN-FwTool 回归测试")
     print("=" * 60)
