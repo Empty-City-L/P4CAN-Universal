@@ -9,6 +9,7 @@
 import hashlib
 
 from . import espimage
+from . import filesystem
 from . import partition
 
 
@@ -311,16 +312,66 @@ def _check_merged(buf, rpt, target_flash):
                                                  ("invalid" if seq == 0 else "seq=%d" % seq))
                 rpt.add("otadata", "PASS", "ota_seq=%d -> 启动 %s" % (seq, slot))
 
-    # fat 分区内容
-    fat = pt.by_label("ffat") or pt.by_label("fat")
-    if fat and fat.end <= len(buf):
-        head = bytes(buf[fat.offset:fat.offset + 512])
-        if head == b"\xFF" * 512:
-            rpt.add("fat 分区", "WARN",
-                    "%s 未格式化（全 0xFF），若固件挂载它会自动格式化" % fat.label)
-        else:
-            rpt.add("fat 分区", "PASS", "%s 存在文件系统数据" % fat.label)
+    # 文件系统分区：先看固件到底有没有链接文件系统，再看内容
+    _check_filesystem_partition(buf, pt, rpt, app_off)
     return
+
+
+def _check_filesystem_partition(buf, pt, rpt, app_off):
+    """fat/spiffs/littlefs 分区：结合固件的文件系统链接情况给结论。
+
+    关键逻辑：分区存在 ≠ 固件会用。app 里没有 FatFS 符号的分区是死区，
+    缩小它不会丢数据，不该吓人。
+    """
+    fs_entries = [e for e in pt.entries
+                  if e.type == 1 and e.subtype in (0x81, 0x82, 0x83)]
+    if not fs_entries:
+        return
+
+    # app 镜像的字节区间用于符号扫描
+    app_bytes = b""
+    if app_off is not None:
+        try:
+            img = espimage.EspImage(buf, app_off)
+            app_bytes = bytes(buf[app_off:img.image_end])
+        except espimage.ImageError:
+            app_bytes = b""
+
+    linked = filesystem.linked_filesystems(app_bytes) if app_bytes else []
+
+    for entry in fs_entries:
+        if entry.end > len(buf):
+            rpt.add("%s 分区" % entry.label, "FAIL",
+                    "分区 0x%X..0x%X 超出文件范围" % (entry.offset, entry.end))
+            continue
+
+        head = bytes(buf[entry.offset:entry.offset + 512])
+        blank = head == b"\xFF" * 512
+        fs_kind = {0x81: "fatfs", 0x82: "spiffs", 0x83: "littlefs"}.get(
+            entry.subtype, "?")
+
+        if app_bytes and fs_kind not in linked:
+            # 固件没链接对应文件系统 —— 这个分区是死区
+            rpt.add("%s 分区" % entry.label, "PASS",
+                    "固件未链接 %s，此分区不会被挂载（死区，%s）" % (
+                        fs_kind,
+                        "内容为空" if blank else "有残留数据但无人读取"))
+            rpt.add("%s 使用" % entry.label, "PASS",
+                    "该分区 %d KB 为死区，可整块回收给别的分区，不丢文件"
+                    % (entry.size // 1024))
+            continue
+
+        # 固件确实链接了文件系统，这才需要关心内容
+        if blank:
+            rpt.add("%s 分区" % entry.label, "WARN",
+                    "固件已链接 %s，但 %s 未格式化（全 0xFF）；"
+                    "首次挂载会格式化，原有数据为空不丢东西" % (fs_kind, entry.label))
+        else:
+            rpt.add("%s 分区" % entry.label, "PASS",
+                    "固件已链接 %s，分区内有文件系统数据" % fs_kind)
+            rpt.add("%s 数据" % entry.label, "WARN",
+                    "该分区有 %d KB 实际数据；如果转换时缩小它，这些文件会丢" % (
+                        entry.size // 1024))
 
 
 def check_pair(app_path, full_path):

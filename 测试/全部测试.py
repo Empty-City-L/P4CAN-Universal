@@ -103,6 +103,28 @@ def test_convert_16mb():
           bytes(open(FULL32, "rb").read()[0x10000 + 0x18:0x10000 + 0x7AA84]))
 
 
+def test_filesystem_detection():
+    print("\n== 文件系统链接探测 ==")
+    from 固件工具 import filesystem
+    if not os.path.isfile(FULL32):
+        print("  跳过")
+        return
+    with open(FULL32, "rb") as fh:
+        full = fh.read()
+    app = full[0x10000:0x10000 + 1521920]
+    linked = filesystem.linked_filesystems(app)
+    check("P4 固件未链接 fatfs", "fatfs" not in linked, linked)
+    check("P4 固件未链接 spiffs", "spiffs" not in linked, linked)
+
+    # 构造一个假的「链接了 fatfs」的字节流
+    fake = b"\x00" * 100 + b"esp_vfs_fat_spiflash_mount" + b"\x00" * 100
+    check("能认出 fatfs 链接", "fatfs" in filesystem.linked_filesystems(fake))
+
+    # elf_write 不应误判成 FAT 的 f_write
+    fake2 = b"elf_write_core_dump_info" * 4
+    check("elf_write 不误判为 fatfs", "fatfs" not in filesystem.linked_filesystems(fake2))
+
+
 def test_auto_layout():
     print("\n== auto 布局自适应 ==")
     for size in (0x2000000, 0x1000000, 0x800000, 0x400000):
@@ -188,6 +210,23 @@ def test_validate_passes_converted():
     check("无 FAIL", rpt.ok, [c.message for c in rpt.failures])
 
 
+def test_dead_zone_no_warn():
+    print("\n== 死区分区不再误报 ==")
+    if not os.path.isfile(FULL32):
+        print("  跳过")
+        return
+    import tempfile
+    dst = os.path.join(tempfile.gettempdir(), "p4fw_deadzone.bin")
+    convert.convert(FULL32, dst, 0x1000000, "auto")
+    rpt = validate.check_file(dst, 0x1000000)
+    fat_warns = [c for c in rpt.warnings if "ffat" in c.name]
+    check("转换后无 ffat 警告", not fat_warns,
+          [c.message for c in fat_warns])
+    check("转换后无任何 WARN", not rpt.warnings,
+          [c.message for c in rpt.warnings])
+    check("结论是可用", rpt.verdict == "可用", rpt.verdict)
+
+
 def test_corruption_detected():
     print("\n== 篡改能被抓出来 ==")
     if not os.path.isfile(OTA32):
@@ -227,7 +266,8 @@ def test_byte3_only():
 
 def main():
     tests = [test_image_parse, test_partition_parse, test_convert_16mb,
-             test_auto_layout, test_24_sizes, test_ota_image_convert,
+             test_filesystem_detection, test_auto_layout, test_24_sizes,
+             test_ota_image_convert,
              test_validate_catches_overflow, test_validate_passes_converted,
              test_corruption_detected, test_byte3_only]
     print("=" * 60)
