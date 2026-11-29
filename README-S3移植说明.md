@@ -98,8 +98,8 @@ SPI 8 MHz，Mode0，MSB first。
 ## 4. 目录
 
 ```
-P4CAN_NoReboot_S3/
-├─ P4CAN_NoReboot_S3.ino  ← 原 P4can-unlock-more.ino（改名 + 端口相关行）
+P4CAN_NoReboot_S3_NewIO/
+├─ P4CAN_NoReboot_S3_NewIO.ino  ← 原 P4can-unlock-more.ino（改名 + 端口相关行）
 ├─ pin_config.h           ← 重写：S3 引脚
 ├─ p4_can.h               ← 重写：三总线 S3 传输层
 ├─ mcp2515_s3.h           ← 新增：MCP2515 寄存器级驱动
@@ -166,6 +166,19 @@ python tools\selftest.py
 | PARTY | 8 | 15（不接） | 0/152/1 | 通过 | A0A1A2A3A4A5A6A7 → 一致 |
 
 三路 RX 都是 0，因为总线未接车；回环证明收发链路已通。
+
+## 7.1 本工程（NewIO）首次烧录记录
+
+| 项目 | 结果 |
+|---|---|
+| 端口 / 芯片 | COM6，ESP32-S3 QFN56 rev v0.2，MAC f8:5b:1b:8d:4f:90，8 MB 嵌入式 PSRAM |
+| 编译 | 通过，1700779 B / 3 MB（54%），静态 RAM 37% |
+| 烧录 | app 写入 0x10000，1700928 B，Hash verified |
+| 启动日志 | `CAN1 BODY MCP2515(INT n/c) TX10 RX9 ESP_OK` / `CAN2 CHASSIS nativeTWAI TX4 RX5 ESP_OK` / `CAN3 PARTY MCP2515(INT n/c) TX8 RX15 ESP_OK` |
+| USB 协议 | `@HELLO,2,v3.29.3` |
+
+两片 MCP2515 都在总线上被识别（CS10 / CS8 回读到 ESP_OK）。回环自检仍可跑：
+`http://192.168.4.1/can-selftest` 或 `GET /api/system/can-selftest`。
 
 ## 8. 与上一版（v3.35.2）移植的对比
 
