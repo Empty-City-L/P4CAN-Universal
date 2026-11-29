@@ -1,4 +1,5 @@
 build/
+build_probe/
 Final-Build/
 *.bin
 *.elf

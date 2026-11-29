@@ -180,6 +180,33 @@ python tools\selftest.py
 两片 MCP2515 都在总线上被识别（CS10 / CS8 回读到 ESP_OK）。回环自检仍可跑：
 `http://192.168.4.1/can-selftest` 或 `GET /api/system/can-selftest`。
 
+## 7.2 CAN 2 CHASSIS（片上 TWAI）收不到数据 — 已定位
+
+片上 TWAI 这路在板上的实测结果（详见 `docs/CAN2-CHASSIS-排查.md`）：
+
+| 检查项 | 结论 |
+|---|---|
+| 固件引脚 | CAN2 = TX **GPIO7** / RX **GPIO6**（原 4/5，已改） |
+| 收发器 RXD → GPIO6 | 电气实测“上拉=1、下拉=1”，被真实推挽驱动拉高 → **接线正确** |
+| GPIO4/5 | 上拉=1、下拉=0，悬空 → 没东西接在旧脚上 |
+| GPIO6 边沿（8 秒） | ≈0 → 收发器看到的总线是连续隐性，**线上没有帧** |
+| TWAI 状态 | `state=1 tec=0 rec=0 busErr=0 arbLost=0 rxQueue=0` → 驱动正常、无错误帧 |
+| 同时刻 BODY / PARTY | 8 秒内 422 / 429 帧 → 另外两路和 SPI 都正常 |
+
+→ 结论：MCU、驱动、收发器、GPIO7/6 都没问题，问题在**取信号那一段 CANH/CANL**。
+一分钟定性：把收发器 CANH/CANL 临时并到 BODY 那对线上（已知有流量），若 CAN2 立刻来帧，
+则证明收发器和 7/6 全部正常，故障在 CHASSIS 段（取错针脚 / 该段未唤醒 / 线没搭上）。
+
+固件已内置启动诊断，可直接看：
+
+```
+[P4-CAN] CAN2 diag TX7 RX6 state=1 tec=0 rec=0 busErr=0 arbLost=0 rxQueue=0
+[P4-CAN] CAN2 diag t=8s  ... rxCount=0
+[P4-CAN] CAN2 diag t=30s ... rxCount=0
+```
+
+rec/busErr 一直为 0 且 rxCount=0 = 线上没信号；rec 往上涨 = 有信号但波特率/极性不对。
+
 ## 8. 与上一版（v3.35.2）移植的对比
 
 | 项目 | v3.35.2 移植 | 本版 v3.29.3 移植 |

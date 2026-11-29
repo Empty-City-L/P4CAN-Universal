@@ -25,8 +25,11 @@
 // otherwise the computed CNF1/CNF2/CNF3 produce the wrong bitrate.
 
 // ---- On-chip TWAI (logical bus 1, CHASSIS) ----
-#define CAN_CHASSIS_TX 4
-#define CAN_CHASSIS_RX 5
+// Wired to the external 3.3 V transceiver as TX->GPIO7, RXD<-GPIO6 on this build.
+// GPIO7 used to be MCP_PARTY_INT; it was moved to GPIO15 so it is free here.
+// Both pins are plain S3 GPIOs: not USB (19/20), not flash/PSRAM (26..37).
+#define CAN_CHASSIS_TX 7
+#define CAN_CHASSIS_RX 6
 
 // ---- Shared SPI for both MCP2515 ----
 #define SPI_SCK_PIN   12

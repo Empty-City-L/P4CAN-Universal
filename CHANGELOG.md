@@ -1,3 +1,14 @@
+# NewIO 分支（开发板）— 2026-11-29 续
+
+- CAN 2 CHASSIS 的片上 TWAI 引脚从 GPIO4/5 改为 **GPIO7(TX) / GPIO6(RX)**，与实测接线一致；
+  原来的 GPIO7 是 MCP_PARTY_INT 占位脚，已挪到 GPIO15，正好腾出来。
+- 新增 CAN2 启动诊断：setup() 打印一次 TWAI 状态，loop() 在 8 s / 30 s 各补一次
+  （第一次常被 USB CDC 枚举吞掉）。字段：state / tec / rec / busErr / arbLost / rxQueue / rxCount。
+- 新增 `tools/probe_can2_pins` 引脚探针（上拉/下拉电平判定 + 边沿计数），
+  和 `docs/CAN2-CHASSIS-排查.md` 实测记录。
+- 实测结论：GPIO6 被收发器 RXD 驱动为高、8 秒近零边沿、TWAI 计数全 0，而同期 BODY/PARTY
+  各 400+ 帧 → 硬件与固件这侧正常，问题在取信号的 CANH/CANL 段。
+
 # NewIO 分支（开发板）— 2026-11-29
 
 - 从 `P4CAN_NoReboot_S3` 复制出独立工程，独立 Git 仓库，不改动原工程。

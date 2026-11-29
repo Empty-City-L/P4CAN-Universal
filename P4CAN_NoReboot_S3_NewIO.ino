@@ -290,6 +290,26 @@ void setup() {
                         nativeAReady ? 1u : 0u, twaiReady ? 1u : 0u,
                         p4CanOnline[p4CanBusExtra()] ? 1u : 0u);
   }
+  // One-shot receive-health snapshot for the native TWAI bus. When CAN 2 is
+  // silent this is what separates "MCU/driver fine, nothing on the wire"
+  // (tec=rec=0, busErr=0) from "signal present but wrong bitrate or wiring"
+  // (error counters climbing).
+  {
+    twai_status_info_t st = {};
+    if (p4CanGetStatus(P4_CHASSIS, &st) == ESP_OK) {
+      char diag[160];
+      snprintf(diag, sizeof(diag),
+          "[P4-CAN] CAN2 diag TX%d RX%d state=%u tec=%u rec=%u busErr=%lu arbLost=%lu rxQueue=%u\n",
+          CAN_CHASSIS_TX, CAN_CHASSIS_RX, (unsigned)st.state,
+          (unsigned)st.tx_error_counter, (unsigned)st.rx_error_counter,
+          (unsigned long)st.bus_error_count, (unsigned long)st.arb_lost_count,
+          (unsigned)st.msgs_to_rx);
+      Serial.print(diag);
+#if P4CAN_DEBUG_UART
+      Serial1.print(diag);
+#endif
+    }
+  }
   canTwaiResetErrorAlertWindow();
   canInitTime = millis();
   bootCaptureMarkOnce(&bootCapCanInitDoneMs);
@@ -343,6 +363,30 @@ void setup() {
 }
 
 void loop() {
+  // Later CAN2 snapshots: the first one in setup() races the USB CDC
+  // enumeration and can be dropped, these two land after the host attached.
+  {
+    static uint8_t can2DiagStage = 0;
+    static const uint32_t can2DiagAt[2] = {8000, 30000};
+    if (can2DiagStage < 2 && millis() >= can2DiagAt[can2DiagStage]) {
+      ++can2DiagStage;
+      twai_status_info_t st = {};
+      if (p4CanGetStatus(P4_CHASSIS, &st) == ESP_OK) {
+        char diag[180];
+        snprintf(diag, sizeof(diag),
+            "[P4-CAN] CAN2 diag t=%lus TX%d RX%d state=%u tec=%u rec=%u busErr=%lu arbLost=%lu rxQueue=%u rxCount=%lu\n",
+            (unsigned long)(millis() / 1000), CAN_CHASSIS_TX, CAN_CHASSIS_RX,
+            (unsigned)st.state, (unsigned)st.tx_error_counter,
+            (unsigned)st.rx_error_counter, (unsigned long)st.bus_error_count,
+            (unsigned long)st.arb_lost_count, (unsigned)st.msgs_to_rx,
+            (unsigned long)p4CanRxCount[P4_CHASSIS]);
+        Serial.print(diag);
+#if P4CAN_DEBUG_UART
+        Serial1.print(diag);
+#endif
+      }
+    }
+  }
 #if P4CAN_SERIAL_DIAGNOSTICS
   static unsigned long lastBeatLog = 0;
   static uint32_t loopBeat = 0;
