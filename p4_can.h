@@ -200,8 +200,8 @@ static bool p4CanBeginSpiBus() {
   pinMode(MCP_PARTY_CS, OUTPUT);
   digitalWrite(MCP_BODY_CS, HIGH);
   digitalWrite(MCP_PARTY_CS, HIGH);
-  pinMode(MCP_BODY_INT, INPUT_PULLUP);
-  pinMode(MCP_PARTY_INT, INPUT_PULLUP);
+  // MCP2515 interrupts are unused: the driver polls status registers over
+  // SPI. Do not configure any INT pin here so GPIO7 stays free for TWAI TX.
   return true;
 }
 
@@ -210,7 +210,7 @@ static twai_general_config_t p4CanNativeGeneral(bool passive) {
   twai_general_config_t g = TWAI_GENERAL_CONFIG_DEFAULT_V2(
       0, (gpio_num_t)CAN_CHASSIS_TX, (gpio_num_t)CAN_CHASSIS_RX,
       passive ? TWAI_MODE_LISTEN_ONLY : TWAI_MODE_NORMAL);
-  g.rx_queue_len = 128;
+  g.rx_queue_len = 256;
   g.tx_queue_len = 32;
   g.alerts_enabled = TWAI_ALERT_TX_FAILED | TWAI_ALERT_ERR_PASS |
       TWAI_ALERT_BUS_ERROR | TWAI_ALERT_BUS_OFF | TWAI_ALERT_RX_QUEUE_FULL;
@@ -219,7 +219,7 @@ static twai_general_config_t p4CanNativeGeneral(bool passive) {
 
 // ------------------------------------------------------------------ install
 static bool p4CanInstallSpi(uint8_t bus, bool passive) {
-  if (!p4CanSpi[bus].begin((uint8_t)p4CanTxPins[bus], (uint8_t)p4CanRxPins[bus],
+  if (!p4CanSpi[bus].begin((uint8_t)p4CanTxPins[bus], 0xFF,
                            &SPI, MCP2515_SPI_HZ, P4CAN_BITRATE, passive,
                            MCP2515_OSC_MHZ * 1000000UL)) {
     p4CanInitError[bus] = ESP_FAIL;

@@ -10,8 +10,9 @@
 // The two MCP2515 share one SPI bus (SCK/MOSI/MISO) and use separate CS lines.
 
 // ---- On-chip TWAI (logical bus 1, CHASSIS) ----
-#define CAN_CHASSIS_TX 4
-#define CAN_CHASSIS_RX 5
+// TX/RX go straight to an external 3V3 CAN transceiver (SN65HVD230/TJA1051).
+#define CAN_CHASSIS_TX 7
+#define CAN_CHASSIS_RX 6
 
 // ---- Shared SPI for both MCP2515 ----
 #define SPI_SCK_PIN   12
@@ -23,8 +24,10 @@
 #define MCP_BODY_INT   9
 
 // ---- MCP2515 #2 -> CAN 3 PARTY (logical bus 2) ----
+// INT pins are not used by the driver: frames are polled over SPI. The INT
+// macros are kept only as placeholders for the web GPIO map.
 #define MCP_PARTY_CS   8
-#define MCP_PARTY_INT  7
+#define MCP_PARTY_INT  15
 
 // Kept for source compatibility with the P4 pin_config users.
 // The S3 has no ESP-Hosted co-processor; Wi-Fi/BLE are internal.

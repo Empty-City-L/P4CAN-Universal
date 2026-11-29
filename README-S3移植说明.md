@@ -22,8 +22,10 @@
 
 | 信号 | ESP32-S3 引脚 |
 |---|---|
-| CAN_TX → 收发器 TXD | **GPIO4** |
-| CAN_RX ← 收发器 RXD | **GPIO5** |
+| CAN_TX → 收发器 TXD | **GPIO7** |
+| CAN_RX ← 收发器 RXD | **GPIO6** |
+
+配置：500 kbit/s（`TWAI_TIMING_CONFIG_500KBITS`），RX 队列 256，TX 队列 `TWAI_TX_QUEUE_LEN`（16）。
 
 收发器用 3.3V 的 SN65HVD230 / TJA1051-3V3；两端 120 Ω 终端电阻按总线实际情况取舍。
 
@@ -42,7 +44,7 @@ SPI 时钟 8 MHz，模式 0，MSB first。
 | 信号 | ESP32-S3 引脚 |
 |---|---|
 | CS | **GPIO10** |
-| INT | **GPIO9**（驱动轮询收发，INT 预留，接上更好排查） |
+| INT | **GPIO9**（驱动未使用，SPI 轮询收发；仅作 GPIO 映射占位，可不接） |
 | SCK / MOSI / MISO | 共用 GPIO12 / 11 / 13 |
 
 ### 2.4 MCP2515 #2（CAN 3 / PARTY）
@@ -50,7 +52,7 @@ SPI 时钟 8 MHz，模式 0，MSB first。
 | 信号 | ESP32-S3 引脚 |
 |---|---|
 | CS | **GPIO8** |
-| INT | **GPIO7** |
+| INT | **GPIO15**（驱动未使用，SPI 轮询收发；仅作 GPIO 映射占位，可不接） |
 | SCK / MOSI / MISO | 共用 GPIO12 / 11 / 13 |
 
 ### 2.5 调试串口（UART0）
