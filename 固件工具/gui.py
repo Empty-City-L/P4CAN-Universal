@@ -109,6 +109,7 @@ class App(tk.Tk):
     # ------------------------------------------------------------ 转换页
     def _build_convert_tab(self):
         f = self.tab_convert
+        self.cv_outdir = tk.StringVar(value="")   # 记住用户选的输出目录
         ttk.Label(f, text="把为某个容量构建的固件改成另一个容量能用的版本",
                   style="Title.TLabel").grid(row=0, column=0, columnspan=4, sticky="w")
         ttk.Label(f, text="不需要源码、不需要重新编译。改镜像头 + 重建分区表 + 重算校验。",
@@ -122,7 +123,8 @@ class App(tk.Tk):
         ttk.Label(f, text="输出文件").grid(row=3, column=0, sticky="e", padx=6, pady=4)
         self.cv_dst = tk.StringVar()
         ttk.Entry(f, textvariable=self.cv_dst, width=74).grid(row=3, column=1, columnspan=2, sticky="we")
-        ttk.Button(f, text="另存为…", command=self._pick_convert_dst).grid(row=3, column=3, padx=4)
+        ttk.Button(f, text="另存为…", command=self._pick_convert_dst).grid(row=3, column=3, padx=(4, 2))
+        ttk.Button(f, text="选目录…", command=self._pick_convert_dir).grid(row=3, column=4, padx=(2, 4))
 
         ttk.Separator(f, orient="horizontal").grid(row=4, column=0, columnspan=4, sticky="we", pady=12)
 
@@ -161,6 +163,7 @@ class App(tk.Tk):
 
         f.columnconfigure(1, weight=1)
         f.columnconfigure(2, weight=1)
+        f.columnconfigure(4, weight=0)
 
     # ------------------------------------------------------------ 体检页
     def _build_check_tab(self):
@@ -334,23 +337,42 @@ class App(tk.Tk):
             filetypes=[("固件镜像", "*.bin"), ("所有文件", "*.*")])
         if path:
             self.cv_src.set(path)
+            # 用户没手动选过输出目录时，默认跟随源目录
+            if not self.cv_outdir.get():
+                self.cv_outdir.set(os.path.dirname(path))
             self._auto_suggest_dst()
 
     def _pick_convert_dst(self):
+        """精确指定输出文件（完整路径）。"""
+        initial = self.cv_outdir.get() or None
         path = filedialog.asksaveasfilename(
-            title="输出文件", defaultextension=".bin",
-            filetypes=[("固件镜像", "*.bin")])
+            title="输出文件（完整路径）", defaultextension=".bin",
+            initialdir=initial, filetypes=[("固件镜像", "*.bin")])
         if path:
             self.cv_dst.set(path)
+            self.cv_outdir.set(os.path.dirname(path))   # 记住这个目录
+
+    def _pick_convert_dir(self):
+        """选一个输出目录，文件名按规则自动生成。"""
+        initial = self.cv_outdir.get() or None
+        folder = filedialog.askdirectory(
+            title="选择输出目录（文件名自动生成）", initialdir=initial)
+        if not folder:
+            return
+        self.cv_outdir.set(folder)
+        self._auto_suggest_dst()
+        self.log("输出目录: %s" % folder)
 
     def _auto_suggest_dst(self):
+        """按源文件名 + 目标容量生成输出路径，目录优先用用户选的。"""
         src = self.cv_src.get()
         if not src:
             return
-        base, ext = os.path.splitext(src)
+        base, ext = os.path.splitext(os.path.basename(src))
         size = self.cv_size.get().replace(" ", "")
         cand = "%s-%s%s" % (base, size, ext)
-        self.cv_dst.set(cand)
+        outdir = self.cv_outdir.get() or os.path.dirname(src)
+        self.cv_dst.set(os.path.join(outdir, cand) if outdir else cand)
 
     def _open_outdir(self):
         dst = self.cv_dst.get()
