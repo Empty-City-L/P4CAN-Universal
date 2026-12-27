@@ -147,7 +147,9 @@ class App(tk.Tk):
         ttk.Radiobutton(f, text="强制整包", variable=self.cv_kind, value="merged").grid(row=7, column=2, sticky="w")
         ttk.Radiobutton(f, text="强制裸镜像(OTA)", variable=self.cv_kind, value="single").grid(row=7, column=3, sticky="w")
 
-        ttk.Checkbutton(f, text="转换完成后自动体检", variable=tk.BooleanVar(value=True))\
+        self.cv_autocheck = tk.BooleanVar(value=True)
+        ttk.Checkbutton(f, text="转换完成后自动体检",
+                        variable=self.cv_autocheck)\
             .grid(row=8, column=1, sticky="w", pady=(8, 0))
 
         btns = ttk.Frame(f)
@@ -393,11 +395,13 @@ class App(tk.Tk):
             out, is_merged = res
             self.log("转换完成: %s" % out, "pass")
             self.cv_dst.set(out)
-            if messagebox.askyesno("完成", "转换完成。\n\n立即体检这份输出吗？"):
+            if self.cv_autocheck.get():
                 self.ck_path.set(out)
                 self.ck_size.set(self.cv_size.get())
                 self.nb.select(self.tab_check)
                 self._do_check()
+            else:
+                messagebox.showinfo("完成", "转换完成：\n%s" % out)
 
         self._run_bg(job, done)
 
