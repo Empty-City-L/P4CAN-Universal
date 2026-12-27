@@ -1,5 +1,19 @@
 # P4can-HW25-EAP
 
+> **P4CAN 项目族分支导航（同一仓库多版本/工具）**
+
+| 分支 | 内容 |
+|---|---|
+| `main` | HW2.5 EAP 固件（本分支） |
+| `firmware-ble-v3.35.4` | ESP32-P4 BLE 固件（泊车/召唤与 ECDSA 激活） |
+| `firmware-s3-v3.35.2` | ESP32-S3 基础移植版 |
+| `firmware-s3-no-reboot` / `firmware-s3-no-reboot-newio` | S3 免重启与 NewIO 版本 |
+| `firmware-s3-can23swap` | S3 CAN2/CAN3 对调版本 |
+| `tool-fwtool` / `tool-fwtool-legacy` | 固件转换校验烧录工具当前版与旧版 |
+| `miniprogram-control` / `miniprogram-wifi` | 控制面板与 WiFi 控制台小程序 |
+
+所有分支保留可独立构建的工程根目录；请按硬件与固件版本选择分支。
+
 > 让 **HW2.5 车机（pre-refresh Model 3 / Model Y，DAS_status 走 0x39B）** 上的
 > 「TLSSC 恢复 / TLSSC 免重启」和 AP 相关判定真正生效。
 
