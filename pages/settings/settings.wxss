@@ -1,0 +1,13 @@
+.set-icon {
+  width: 64rpx;
+  height: 64rpx;
+  border-radius: 20rpx;
+  background: var(--card);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 32rpx;
+  color: var(--accent);
+  margin-right: 20rpx;
+  flex-shrink: 0;
+}

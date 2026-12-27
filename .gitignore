@@ -1,0 +1,11 @@
+# 微信小程序本地/生成文件
+node_modules/
+miniprogram_npm/
+project.private.config.json
+
+# 一次性补丁脚本（历史遗留，保留在磁盘但不入库）
+_patch_*.py
+
+# 系统文件
+.DS_Store
+Thumbs.db

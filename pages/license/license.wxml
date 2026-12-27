@@ -1,0 +1,45 @@
+<view class="app {{fixedThemeClass}}">
+  <nav-bar id="navBar" class="nav-bar-host" title="设备激活" show-back="{{true}}" float="{{false}}" bind:themechange="onThemeChange" />
+
+  <view class="page-head">
+    <view class="page-title">设备激活</view>
+    <view class="page-sub">输入激活码解锁设备控制功能</view>
+  </view>
+
+  <view class="card lic-status">
+    <view class="lic-status-row">
+      <view class="lic-badge {{activated ? 'ok' : 'warn'}}">{{activated ? '已激活' : (required ? '未激活' : '无需激活')}}</view>
+      <view class="lic-hint">{{activated ? '全部控制功能已解锁' : '当前为只读模式，仅可查看状态'}}</view>
+    </view>
+    <view class="lic-dev" bindtap="onCopyDevice">
+      <view class="lic-dev-label">设备码</view>
+      <view class="lic-dev-code">{{deviceCode}}</view>
+      <view class="lic-dev-copy">复制</view>
+    </view>
+  </view>
+
+  <block wx:if="{{!activated}}">
+    <view class="section-head"><text class="section-title">输入激活码</text></view>
+    <view class="card">
+      <textarea class="lic-input" value="{{code}}" placeholder="粘贴或扫描激活码（119 位）" maxlength="200"
+                auto-height="{{false}}" bindinput="onInput" />
+      <view class="lic-input-actions">
+        <view class="lic-paste" bindtap="onPaste">粘贴</view>
+        <view class="lic-paste" bindtap="onScan">扫码</view>
+      </view>
+      <view class="lic-error" wx:if="{{error}}">{{error}}</view>
+      <view class="lic-ok" wx:if="{{okMsg}}">{{okMsg}}</view>
+      <button class="btn btn-primary lic-btn" loading="{{busy}}" disabled="{{busy || !connected}}" bindtap="onActivate">激活设备</button>
+      <view class="lic-tip">激活码由供应商用私钥签发，与设备码绑定、一机一码。固件只含公钥，提取固件无法伪造激活码。</view>
+    </view>
+  </block>
+
+  <block wx:if="{{activated}}">
+    <view class="card">
+      <view class="lic-ok">{{okMsg || '设备已激活，控制功能可用。'}}</view>
+      <button class="btn lic-btn" bindtap="onDeactivate" disabled="{{busy}}">取消激活</button>
+    </view>
+  </block>
+
+  <view class="lic-offline" wx:if="{{!connected && !loading}}">未连接设备，无法读取激活状态</view>
+</view>

@@ -1,0 +1,1112 @@
+/**
+ * 设置面板配置表（对齐固件 v3.35.3 真实 JSON 字段）
+ *
+ * 约定：
+ *  - stats/config：读取端点；两者都有时 detail 页会合并（stats 覆盖 config）
+ *  - update：写入端点；field.update 可覆盖（同面板不同字段写不同端点）
+ *  - field.param：写接口的参数名（默认等于 key）
+ *  - field.source：显示时从 raw 的另一个字段取值（写仍用 key）
+ *  - type: switch / select / number / readonly / text / action
+ *  - readonly.fmt: dash(哨兵值显示 —) / ms / sec1 / pct
+ *  - 只读监控字段全部来自固件 stats，不使用本地推算
+ */
+
+// ---- PARK/Summon 枚举字典（talas9 DBC VAL_ 官方定义，2026.26.6.5）----
+const PARK_STATUS_ENUM = {
+  0: 'NOT_AVAILABLE 不可用', 1: 'SEARCHING 搜索中', 2: 'GUIDANCE_LEFT 左引导',
+  3: 'GUIDANCE_RIGHT 右引导', 4: 'PRE_GUIDANCE 预引导', 5: 'GUIDANCE_FINISHED 完成',
+  6: 'FAULT 故障', 7: 'SNA 不可用',
+};
+const PARK_ABORT_ENUM = {
+  0: 'NONE 无', 1: '车速过高', 2: '达到最大移动次数', 3: '无可行路径',
+  4: '超出可控行驶距离', 5: '偏离轨迹', 6: '超过最大偏航角', 7: '达到最大横摆角',
+  8: '路径上有障碍物', 9: '车位过小', 10: '两侧满警告', 11: '检测到手扶方向盘',
+  12: '车辆动力学干预', 13: 'EPS 故障', 14: 'DAS 中止', 15: 'ECU 内部故障',
+  16: '系统故障', 17: '系统服务', 18: 'ERROR', 19: '异步控制系统',
+  20: '扭矩过高', 21: '整车控制通用中止', 22: '未到不可返回点', 23: 'STC 失败',
+  24: '最大距离落后提示', 25: '激活时车辆移动', 31: 'SNA 不可用',
+};
+const PARK_SPACE_ENUM = {
+  0: '无可用', 1: '右侧可用', 2: '左侧可用', 3: '两侧可用',
+};
+const PARKABLE_ENUM = {
+  0: 'NONE 无', 1: '车位OK', 2: '车位OK+位置OK', 3: 'SNA 不可用',
+};
+const PARK_INSTR_ENUM = {
+  0: 'NO_MESSAGE 无', 1: 'STOP 停止', 2: 'DRIVE_FORWARD 前进',
+  3: 'DRIVE_BACKWARD 后退', 4: 'ABORTED 已中止', 5: 'EXPLORATION 探索', 7: 'SNA 不可用',
+};
+const SUMMON_STATE_ENUM = {
+  0: 'INIT 初始化', 1: 'IDLE 空闲', 2: 'ARMED 待命', 3: 'ACTIVE 执行中',
+  4: 'COMPLETE 完成', 5: 'FAULT 故障', 6: 'UNAVAILABLE 不可用',
+};
+const APB_UNAVAIL_ENUM = {
+  0: 'UNKNOWN', 1: '无不可用原因', 2: '未在驻车挡', 3: '摄像头码流异常',
+  4: '摄像头遮挡', 5: '超声波遮挡', 6: '超声波故障', 7: '巡航不可用',
+  8: 'EAC 不可用', 9: '公共道路', 10: '连接质量差', 11: '手机 GPS 不可用',
+  12: '车辆 GPS 不可用', 13: '手机距离过远', 14: '超出牵引范围', 15: '摄像头未标定',
+  16: '视觉健康临界', 17: '超声波数据过期', 18: '全部传感器遮挡',
+  19: '公共道路边界无效', 20: '无上下文', 21: '坡度过大', 22: '扩展计算未激活',
+  23: '胎压过低', 24: '车门/舱盖未关', 25: '远程停止/中止请求激活',
+  26: '刹车踏板被踩下', 27: '加速踏板被踩下', 28: '超出地理围栏',
+};
+
+const PANELS = {
+  // ---------- 驾驶辅助 ----------
+  nag: {
+    title: 'Nag Killer',
+    subtitle: '方向盘扭矩注入，抑制驾驶辅助脱手提醒',
+    icon: '◐',
+    stats: '/api/nag/stats',
+    config: '/api/nag/config',
+    update: '/api/nag/update',
+    modeUpdate: '/api/nag/mode',
+    modeKey: 'm',
+    modes: [
+      { v: 0, name: 'Mode A', sub: '经典扭矩表', desc: 'AP 期间持续注入经典扭矩表' },
+      { v: 1, name: 'Mode B', sub: '突发/暂停', desc: '注入突发与暂停窗口交替' },
+      { v: 3, name: 'Mode C', sub: '随机游走', desc: '持续随机选择扭矩表' },
+      { v: 7, name: 'Mode H', sub: '人机交互 · 推荐', desc: '每次接收生成反向载体扭矩 + 交互主事件（80% 负 / 20% 正）' },
+    ],
+    links: [{ label: '模式 H 调整', sub: '峰值、载波、HO 阈值与视觉救援', panel: 'nagModeH' }],
+    groups: [
+      { title: '基础设置', items: [
+        { key: 'enabled', label: '启用 Nag Killer', type: 'switch', desc: '总开关' },
+        { key: 'method', label: 'NAG 方法', type: 'select', options: [{ v: 0, t: '扭矩表' }, { v: 1, t: 'TSL9 接管信号' }] },
+        { key: 'ignoreApState', label: '忽略 AP 状态', type: 'switch', desc: '仅扭矩模式 · 其他安全门控仍生效' },
+      ] },
+      { title: '扭矩模式 · 自动滚动', items: [
+        { key: 'torqueRightScrollEnabled', label: '自动滚动速度设置', type: 'switch', desc: 'AP 期间定期执行，出现新警告时也执行' },
+        { key: 'torqueRightScrollIntervalSeconds', label: '间隔 (秒)', type: 'number', min: 1, max: 600 },
+        { key: 'torqueRightScrollPattern', label: '波形', type: 'select', options: [{ v: 0, t: '+1 → 0 → −1 → 0' }, { v: 1, t: '+1 → −1' }] },
+        { key: 'pauseAtZeroSpeed', label: '停车时暂停', type: 'switch', desc: '确认车速为 0 km/h 时暂停' },
+      ] },
+      { title: 'TSL9 设置', items: [
+        { key: 'tsl9Sequence', label: 'TSL9 序列', type: 'select', options: [{ v: 0, t: '原始 4→1' }, { v: 1, t: '扩展 2/3/4→1' }] },
+        { key: 'tsl9Window', label: '整个 AP 会话', type: 'select', options: [{ v: 0, t: '仅警告时' }, { v: 1, t: '全程保持' }] },
+        { key: 'tsl9InputMode', label: 'TSL9 输入辅助', type: 'select', options: [{ v: 0, t: '左音量' }, { v: 1, t: '右车速' }] },
+        { key: 'tsl9RightPeriodicEnabled', label: '定期调整右侧速度', type: 'switch' },
+        { key: 'tsl9RightPeriodicIntervalSeconds', label: '定期间隔 (秒)', type: 'number', min: 1, max: 600 },
+        { key: 'tsl9LegacyRoute', label: '旧版 TSL9 路由', type: 'select', options: [{ v: 0, t: 'Body 0x39B' }, { v: 1, t: 'Chassis 0x399' }] },
+      ] },
+      { title: '实时监控 · AP / TX', collapsed: true, items: [
+        { key: 'dasStateValid', label: 'AP 状态有效性', type: 'readonly', map: { true: 'VALID', false: 'INVALID' } },
+        { key: 'dasState', label: 'DAS 状态', type: 'readonly' },
+        { key: 'dasAgeMs', label: 'DAS 数据时效', type: 'readonly', fmt: 'sec1' },
+        { key: 'apActive', label: 'AP 激活', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'lastTxAgeMs', label: '上次 TX', type: 'readonly', fmt: 'dash' },
+        { key: 'maxTxGapMs', label: '最大 TX 间隔', type: 'readonly', unit: ' ms' },
+        { key: 'sessionTxOk', label: '本会话 TX 成功', type: 'readonly' },
+        { key: 'torque', label: '当前扭矩', type: 'readonly', unit: ' Nm' },
+        { key: 'handsOnState', label: 'HO 状态', type: 'readonly' },
+        { key: 'lastSkip', label: '上次跳过原因', type: 'readonly', fmt: 'dash' },
+        { key: 'lastSkipAgeMs', label: '跳过时效', type: 'readonly', fmt: 'dash' },
+      ] },
+      { title: '实时监控 · TSL9', collapsed: true, items: [
+        { key: 'tsl9Rx', label: 'TSL9 RX', type: 'readonly' },
+        { key: 'tsl9Modified', label: '已修改', type: 'readonly' },
+        { key: 'tsl9TxOk', label: 'TX 成功', type: 'readonly' },
+        { key: 'tsl9TxFail', label: 'TX 失败', type: 'readonly' },
+        { key: 'tsl9InputTriggers', label: '输入触发', type: 'readonly' },
+        { key: 'tsl9InputSuccess', label: '输入成功', type: 'readonly' },
+      ] },
+      { title: '实时监控 · 车速与门控', collapsed: true, items: [
+        { key: 'vehicleSpeedValid', label: '车速有效', type: 'readonly', map: { true: 'VALID', false: 'INVALID' } },
+        { key: 'vehicleSpeedFresh', label: '车速新鲜', type: 'readonly', map: { true: 'FRESH', false: 'STALE' } },
+        { key: 'vehicleSpeedKph', label: '车速', type: 'readonly', unit: ' km/h' },
+        { key: 'stoppedGate', label: '停止门控', type: 'readonly', map: { true: 'BLOCK', false: 'ALLOW' } },
+      ] },
+      { title: '实时监控 · 模式 H', collapsed: true, items: [
+        { key: 'humanPhase', label: '阶段', type: 'readonly' },
+        { key: 'humanMotion', label: '运动状态', type: 'readonly' },
+        { key: 'humanEventType', label: '事件', type: 'readonly' },
+        { key: 'humanEventCount', label: '事件数', type: 'readonly' },
+        { key: 'humanOutputNm', label: '输出', type: 'readonly', unit: ' Nm' },
+        { key: 'humanCarrier', label: '反向载波', type: 'readonly' },
+      ] },
+      { title: '实时监控 · 跳过 / 阻止', collapsed: true, items: [
+        { key: 'skipStopped', label: '跳过：车辆停止', type: 'readonly' },
+        { key: 'skipSpeedStale', label: '跳过：车速过期', type: 'readonly' },
+        { key: 'skipApInvalid', label: '跳过：AP 无效', type: 'readonly' },
+        { key: 'skipDisabled', label: '跳过：未启用', type: 'readonly' },
+        { key: 'skipHandsOn', label: '跳过：HO>1', type: 'readonly' },
+        { key: 'blockFreshMask', label: '阻止：数据时效', type: 'readonly' },
+        { key: 'blockEpoch', label: '阻止：epoch', type: 'readonly' },
+        { key: 'blockMutex', label: '阻止：互斥锁', type: 'readonly' },
+        { key: 'blockNativeANotReady', label: '阻止：TWAI 未就绪', type: 'readonly' },
+        { key: 'sendError', label: '阻止：发送错误', type: 'readonly' },
+        { key: 'lastTxBlock', label: '上次阻止原因', type: 'readonly', fmt: 'dash' },
+      ] },
+    ],
+  },
+
+  nagModeH: {
+    title: '模式 H 调整',
+    subtitle: '峰值、载波、HO 阈值与视觉救援（Rev.4）',
+    icon: '◑',
+    stats: '/api/nag/h-profile/stats',
+    config: '/api/nag/config',
+    update: '/api/nag/h-profile/update',
+    groups: [
+      { title: '接管策略', items: [
+        { key: 'variantLabel', label: '变体', type: 'readonly' },
+        { key: 'stopBehaviorName', label: '停车行为', type: 'readonly' },
+        { key: 'stopCarrierTxOk', label: '停止载波 TX', type: 'readonly' },
+        { key: 'hoPolicyName', label: 'HO 策略', type: 'readonly' },
+        { key: 'negativeBiasPct', label: '负向偏置', type: 'readonly', unit: '%' },
+        { key: 'stockDeadbandNm', label: '原厂死区', type: 'readonly', unit: ' Nm' },
+        { key: 'carrierMode', label: '载波模式', type: 'readonly' },
+      ] },
+      { title: '峰值阈值 (Nm)', items: [
+        { key: 'humanPeakMinNm', label: '主峰值下限', type: 'number', min: 1, max: 3, step: 0.05, update: '/api/nag/h-profile/update', param: 'peakMinNm' },
+        { key: 'humanPeakMaxNm', label: '主峰值上限', type: 'number', min: 1, max: 3, step: 0.05, update: '/api/nag/h-profile/update', param: 'peakMaxNm' },
+      ] },
+      { title: '载波与 HO 阈值 (Nm)', items: [
+        { key: 'carrierMinNm', label: '载波下限', type: 'number', min: 0.1, max: 0.8, step: 0.05 },
+        { key: 'carrierMaxNm', label: '载波上限', type: 'number', min: 0.1, max: 0.8, step: 0.05 },
+        { key: 'ho1ThresholdNm', label: 'HO=1 阈值', type: 'number', min: 0.1, max: 3, step: 0.05 },
+        { key: 'ho2ThresholdNm', label: 'HO=2 阈值', type: 'number', min: 0.1, max: 3, step: 0.05 },
+        { key: 'hoPolicy', label: 'HO 策略码', type: 'number', min: 0, max: 255 },
+      ] },
+      { title: '视觉救援', items: [
+        { key: 'visualRescueEnabled', label: '启用视觉救援', type: 'switch' },
+        { key: 'visualRescueDelayMs', label: '救援延迟 (ms)', type: 'number', min: 0, max: 5000, step: 50 },
+        { key: 'visualRescuePending', label: '救援等待中', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'visualRescueCount', label: '救援次数', type: 'readonly' },
+        { key: 'carrierSampleNm', label: '载波采样', type: 'readonly', unit: ' Nm' },
+        { key: 'carrierApplied', label: '载波已应用', type: 'readonly', map: { true: '是', false: '否' } },
+      ] },
+    ],
+  },
+
+  r79: {
+    title: 'R79 · 欧盟解锁', subtitle: '绕过欧盟 R79 驾驶员监控限制', icon: '◈',
+    stats: '/api/r79/stats', update: '/api/r79/update',
+    groups: [
+      { title: 'R79 注入', items: [
+        { key: 'hw3Enabled', label: 'V12 / V13 HW3', type: 'switch', desc: '旧款 Model 3/Y · 关闭：bit47 强制为 1' },
+        { key: 'hw3Supported', label: 'HW3 支持', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'bit18Mode', label: 'bit18 模式', type: 'select', options: [{ v: 0, t: '原厂' }, { v: 1, t: '强制 0' }] },
+        { key: 'mode1TxWaitMode', label: 'MUX2 后重新注入', type: 'readonly' },
+        { key: 'mode1ReinjectEnabled', label: '模式 1 重新注入', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'mode1DelayMs', label: '模式 1 延迟', type: 'readonly', unit: ' ms' },
+        { key: 'fixedPolicy', label: '固定策略', type: 'readonly', map: { true: '是', false: '否' } },
+      ] },
+      { title: 'R79 原厂值监控', collapsed: true, items: [
+        { key: 'bit19', label: 'bit19', type: 'readonly' },
+        { key: 'bit47', label: 'bit47', type: 'readonly' },
+        { key: 'bit47Valid', label: 'bit47 有效', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'stockBit47', label: '原厂 bit47', type: 'readonly' },
+        { key: 'stockTemplateValid', label: '原厂模板有效', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'bit43Rx0', label: 'bit43 RX0', type: 'readonly' },
+        { key: 'bit43Rx1', label: 'bit43 RX1', type: 'readonly' },
+        { key: 'bit43Changes', label: 'bit43 变化', type: 'readonly' },
+      ] },
+      { title: '运行监控', collapsed: true, items: [
+        { key: 'runtimeState', label: '运行状态', type: 'readonly' },
+        { key: 'apWaitRemainingMs', label: 'AP 等待剩余', type: 'readonly', unit: ' ms' },
+        { key: 'apGateReason', label: 'AP 门控原因', type: 'readonly' },
+        { key: 'txOk', label: 'TX 成功', type: 'readonly' },
+        { key: 'txFail', label: 'TX 失败', type: 'readonly' },
+        { key: 'fastTxOk', label: '快速 TX 成功', type: 'readonly' },
+        { key: 'fastTxFail', label: '快速 TX 失败', type: 'readonly' },
+        { key: 'periodicTxOk', label: '周期 TX 成功', type: 'readonly' },
+        { key: 'periodicTxFail', label: '周期 TX 失败', type: 'readonly' },
+        { key: 'quietArm', label: '静默布防', type: 'readonly' },
+        { key: 'quietFire', label: '静默触发', type: 'readonly' },
+        { key: 'quietGuardSkip', label: '静默守卫跳过', type: 'readonly' },
+        { key: 'dmsNagEnabled', label: 'DMS Nag', type: 'readonly', map: { true: '已启用', false: '关闭' } },
+        { key: 'dmsNagActive', label: 'DMS Nag 生效', type: 'readonly', map: { true: '是', false: '否' } },
+      ] },
+    ],
+  },
+
+  euUnlock: {
+    title: 'EU Unlock', subtitle: 'R79 AP 控制策略', icon: '⊕',
+    stats: '/api/r79/ap-control/stats', update: '/api/r79/ap-control/update',
+    groups: [
+      { title: 'AP 控制', items: [
+        { key: 'enabled', label: '启用 AP 控制', type: 'switch', desc: 'OFF 保持默认策略' },
+        { key: 'allowManualDriving', label: '手动驾驶时允许', type: 'switch' },
+        { key: 'mode', label: 'AP 策略', type: 'select', options: [{ v: 0, t: 'AP 期间阻断' }, { v: 1, t: 'AP 后延迟' }] },
+        { key: 'delaySeconds', label: 'AP 延迟 (秒)', type: 'number', min: 2, max: 10 },
+      ] },
+      { title: '门控监控', collapsed: true, items: [
+        { key: 'apActive', label: 'AP 激活', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'gateAllowed', label: '门控', type: 'readonly', map: { true: 'ALLOW', false: 'BLOCK' } },
+        { key: 'gateReason', label: '门控原因', type: 'readonly' },
+        { key: 'remainingMs', label: '剩余等待', type: 'readonly', unit: ' ms' },
+      ] },
+    ],
+  },
+
+  vision: {
+    title: '视觉速度控制', subtitle: 'AP 期间请求 bit49=0', icon: '◗',
+    stats: '/api/vision-control/stats', update: '/api/vision-control/update',
+    groups: [
+      { title: '视觉车速', items: [
+        { key: 'disabled', source: 'requestDisabled', label: '关闭视觉车速控制', type: 'switch', param: 'disabled' },
+        { key: 'bus', label: '注入总线', type: 'select', options: [{ v: 0, t: 'Chassis' }, { v: 1, t: 'Body' }] },
+      ] },
+      { title: '运行监控', collapsed: true, items: [
+        { key: 'supported', label: '支持', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'state', label: '请求状态', type: 'readonly' },
+        { key: 'rxAgeMs', label: 'RX 时效', type: 'readonly', fmt: 'dash' },
+        { key: 'rxCount', label: 'RX 计数', type: 'readonly' },
+        { key: 'gateOpen', label: '门控', type: 'readonly', map: { true: 'OPEN', false: 'CLOSED' } },
+        { key: 'apActive', label: 'AP 激活', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'txOk', label: 'TX 成功', type: 'readonly' },
+        { key: 'txFail', label: 'TX 失败', type: 'readonly' },
+        { key: 'stockValid', label: '原厂值有效', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'stockBit', label: '原厂 bit49', type: 'readonly' },
+      ] },
+    ],
+  },
+
+  blink: {
+    title: '自动转向灯', subtitle: 'NOA 时自动打转向灯', icon: '➤',
+    stats: '/api/blinkA/stats',
+    groups: [
+      { title: '转向灯', items: [
+        { key: 'enabled', label: '启用自动转向灯', type: 'switch', action: { on: '/api/blinkA/enable', off: '/api/blinkA/disable' } },
+        { key: 'doorCancel', label: '车门按键取消变道', type: 'switch', action: { on: '/api/features/door-cancel?enabled=1', off: '/api/features/door-cancel?enabled=0' } },
+        { key: 'txMode', label: '转向灯发送模式', type: 'select', options: [{ v: 0, t: '发送一次' }, { v: 1, t: '350ms 突发' }], update: '/api/blinkA/tx-mode?mode=' },
+        { key: 'delayMs', label: '转向灯延迟 (ms)', type: 'number', min: 50, max: 2000, update: '/api/blinkA/delay', param: 'ms' },
+        { key: 'noaStabilizationSeconds', label: 'NOA 启动等待 (秒)', type: 'number', min: 1, max: 20, update: '/api/blinkA/timing', param: 'noaStabilizationSeconds' },
+        { key: 'cancelPauseSeconds', label: '取消等待 (秒)', type: 'number', min: 10, max: 100, update: '/api/blinkA/timing', param: 'cancelPauseSeconds' },
+      ] },
+      { title: '发送状态', collapsed: true, items: [
+        { key: 'txActiveSource', label: '当前来源', type: 'readonly', map: { 0: 'NONE', 1: 'AUTO', 2: 'S3XY', 3: 'S3XY AP' } },
+        { key: 'txLastDirection', label: '上次方向', type: 'readonly' },
+        { key: 'txLastResult', label: '上次结果', type: 'readonly' },
+        { key: 'txRequests', label: '请求数', type: 'readonly' },
+        { key: 'txBlocked', label: '已阻止', type: 'readonly' },
+        { key: 'txOk', label: 'TX 成功', type: 'readonly' },
+        { key: 'txFail', label: 'TX 失败', type: 'readonly' },
+      ] },
+      { title: '门控与 NOA', collapsed: true, items: [
+        { key: 'apActive', label: '门控', type: 'readonly', map: { true: 'AP 活跃', false: 'AP 未知' } },
+        { key: 'noaSessionStateName', label: 'NOA 会话', type: 'readonly' },
+        { key: 'noaStabilized', label: 'NOA 已稳定', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'cancelPaused', label: '取消暂停', type: 'readonly', map: { true: '已暂停', false: '—' } },
+        { key: 'cancelPauseRemainingMs', label: '暂存剩余', type: 'readonly', unit: ' ms' },
+        { key: 'autoArmed', label: '自动补发', type: 'readonly', map: { true: 'ARMED', false: 'IDLE' } },
+        { key: 'autoPending', label: '待发方向', type: 'readonly' },
+        { key: 'autoRemainMs', label: '触发倒计时', type: 'readonly', unit: ' ms' },
+        { key: 'autoRetryInMs', label: '重试间隔', type: 'readonly', unit: ' ms' },
+        { key: 'autoRetryCount', label: '重试次数', type: 'readonly' },
+      ] },
+      { title: 'ALC 与视觉', collapsed: true, items: [
+        { key: 'behaviorType', label: '行为类型', type: 'readonly' },
+        { key: 'alcState', label: 'ALC 状态', type: 'readonly' },
+        { key: 'alcValid', label: 'ALC 有效', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'alcDirectionAllowed', label: 'ALC 方向门控', type: 'readonly', map: { true: 'ALLOW', false: 'BLOCK' } },
+        { key: 'visualFresh', label: '0x24A 数据', type: 'readonly', map: { true: 'FRESH', false: 'STALE' } },
+        { key: 'visualAgeMs', label: '0x24A 时效', type: 'readonly', fmt: 'dash' },
+        { key: 'noaAgeMs', label: 'NOA 数据时效', type: 'readonly', fmt: 'dash' },
+      ] },
+    ],
+  },
+
+  tlssc: {
+    title: 'TLSSC', subtitle: '交通灯 / 停止标志控制', icon: '⊘',
+    stats: '/api/summon/stats',
+    groups: [
+      { title: 'TLSSC', items: [
+        { key: 'tlssc', label: '启用 TLSSC', type: 'switch', action: { on: '/api/summon/tlssc-enable', off: '/api/summon/tlssc-disable' } },
+        { key: 'tlsscHighwayGateEnabled', label: '高速公路上阻止', type: 'switch', action: { on: '/api/summon/tlssc-highway-gate?enabled=1', off: '/api/summon/tlssc-highway-gate?enabled=0' } },
+        { key: 'tlsscBlockInNoa', label: 'NOA 期间暂停', type: 'switch', action: { on: '/api/summon/tlssc-noa-block?enabled=1', off: '/api/summon/tlssc-noa-block?enabled=0' } },
+      ] },
+      { title: '道路环境监控', collapsed: true, items: [
+        { key: 'roadContextValid', label: '环境数据有效', type: 'readonly', map: { true: 'VALID', false: 'INVALID' } },
+        { key: 'roadContextFresh', label: '环境数据新鲜', type: 'readonly', map: { true: 'FRESH', false: 'STALE' } },
+        { key: 'roadContextAgeMs', label: '环境时效', type: 'readonly', fmt: 'dash' },
+        { key: 'gpsRoadMatch', label: 'GPS 道路匹配', type: 'readonly' },
+        { key: 'roadClass', label: '道路类型', type: 'readonly' },
+        { key: 'controlledAccess', label: '封闭道路', type: 'readonly' },
+        { key: 'leftOffRamp', label: '左侧出口', type: 'readonly' },
+        { key: 'rightOffRamp', label: '右侧出口', type: 'readonly' },
+        { key: 'navRouteActive', label: '导航路线', type: 'readonly' },
+      ] },
+      { title: '高速公路门控', collapsed: true, items: [
+        { key: 'tlsscHighwayConfirmed', label: '已确认高速', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'tlsscHighwayBlocked', label: '当前阻断', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'tlsscHighwayBlockedCount', label: '阻断次数', type: 'readonly' },
+        { key: 'tlsscHighwayTransitions', label: '状态变化', type: 'readonly' },
+        { key: 'tlsscHighwayPositiveCount', label: '正向证据', type: 'readonly' },
+        { key: 'tlsscHighwayNegativeCount', label: '反向证据', type: 'readonly' },
+      ] },
+      { title: '所有权与清除', collapsed: true, items: [
+        { key: 'tlsscInjectedActive', label: '注入激活', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'tlsscClearPending', label: '清除等待', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'tlsscClearTxOk', label: '清除 TX 成功', type: 'readonly' },
+        { key: 'tlsscClearTxFail', label: '清除 TX 失败', type: 'readonly' },
+        { key: 'canState', label: 'CAN 状态', type: 'readonly' },
+        { key: 'txQueueNow', label: 'TX 队列当前', type: 'readonly' },
+        { key: 'txQueueMax', label: 'TX 队列最大', type: 'readonly' },
+        { key: 'txOk', label: 'TX 成功', type: 'readonly' },
+        { key: 'txFail', label: 'TX 失败', type: 'readonly' },
+      ] },
+    ],
+  },
+
+  park: {
+    title: '泊车 / 召唤',
+    subtitle: 'Autopark · Summon 控制与 PARK/EPBL/APB 监控',
+    icon: 'Ⓟ',
+    stats: '/api/park/control',
+    config: '/api/park/stats',
+    warn: '车辆运动控制：仅在驻车挡、车速 0 km/h、AP 未激活时才会下发；召唤目标需要持续保活，超过窗口自动停止。',
+    groups: [
+      { title: '总开关', items: [
+        { key: 'enabled', label: '启用泊车 / 召唤控制', type: 'switch', update: '/api/park/control', desc: '总闸，关闭后立即停止下发' },
+        { key: 'gate', label: '下发门控', type: 'readonly' },
+        { key: 'armGate', label: '启动前置条件', type: 'readonly' },
+        { key: 'gearParkConfirmed', label: '驻车挡已确认', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'speedValid', label: '车速有效', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'speedRaw', label: '车速原始值', type: 'readonly' },
+        { key: 'apActive', label: 'AP 激活', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'canChassis', label: 'CH 总线就绪', type: 'readonly', map: { true: '是', false: '否' } },
+      ] },
+      { title: '自动泊车', items: [
+        { key: 'autopark', label: '启用 Tesla Autopark', type: 'switch', update: '/api/park/control', desc: '0x3FD mux1 bit51' },
+        { key: 'parallel', label: '侧方车位', type: 'switch', update: '/api/park/control', desc: '0x238 bit30' },
+        { key: 'perpendicular', label: '垂直车位', type: 'switch', update: '/api/park/control', desc: '0x238 bit31' },
+      ] },
+      { title: '召唤', items: [
+        { key: 'factorySummon', label: '工厂召唤使能', type: 'switch', update: '/api/park/control', desc: '0x3FD mux1 bit39' },
+        { key: 'hardCoreSummon', label: 'Hardcore Summon', type: 'switch', update: '/api/park/control', desc: '0x3FD mux1 bit47' },
+        { key: 'goalActive', label: '目标点下发', type: 'switch', update: '/api/park/control', desc: '0x3DC UI_summonGoal 周期发送' },
+        { key: 'lat', label: '目标纬度', type: 'text', source: 'goalLat', placeholder: '37.394944' },
+        { key: 'lon', label: '目标经度', type: 'text', source: 'goalLon', placeholder: '-122.084620' },
+        { key: 'orient', label: '目标朝向', type: 'text', source: 'goalOrientation', placeholder: '90.0' },
+        { key: 'rateHz', label: '下发频率 (Hz)', type: 'number', min: 1, max: 20, param: 'rateHz', update: '/api/park/control' },
+        { key: 'deadlineMs', label: '保活窗口 (ms)', type: 'number', min: 500, max: 10000, step: 100, param: 'deadlineMs', update: '/api/park/control' },
+        { key: 'factorySpeedMph', label: '工厂召唤目标速度 (mph)', type: 'number', min: 0, max: 100, param: 'speedMph', update: '/api/park/control' },
+        { key: 'maxSessionMs', label: '会话上限 (ms, 0=不限)', type: 'number', min: 0, max: 600000, step: 30000, param: 'maxSessionMs', update: '/api/park/control' },
+        { key: '_arm', label: '开始召唤', type: 'action', actionText: '开始', desc: '发送目标点并开始保活', action: { path: '/api/park/summon', params: { action: 'start', lat: '@lat', lon: '@lon', orient: '@orient' } } },
+        { key: '_stop', label: '停止召唤', type: 'action', actionText: '停止', desc: '立即停止目标下发', action: { path: '/api/park/summon', params: { action: 'stop' } } },
+      ] },
+      { title: 'FSD / 自动驾驶使能位 (0x3FD mux0)', collapsed: true, items: [
+        { key: 'fsdEnableM0', label: 'UI_enableFullSelfDriving', type: 'switch', update: '/api/park/control', param: 'fsdEnable', desc: 'bit46 · TLSSC 占用 mux0 时不发' },
+        { key: 'fsdHasM0', label: 'UI_hasFullSelfDriving', type: 'switch', update: '/api/park/control', param: 'fsdHas', desc: 'bit47' },
+        { key: 'autosteerM0', label: 'UI_autosteerActivation', type: 'switch', update: '/api/park/control', param: 'autosteer', desc: 'bit48' },
+      ] },
+      { title: '泊车命令（4bit 枚举）', collapsed: true, items: [
+        { key: 'autoParkRequest', label: '0x293 UI_autoParkRequest', type: 'select', options: [
+          { v: 0, t: 'NONE 空闲' }, { v: 1, t: '左侧方泊入' }, { v: 2, t: '左垂直泊入' },
+          { v: 3, t: '右侧方泊入' }, { v: 4, t: '右垂直泊入' }, { v: 5, t: '左侧驶出' },
+          { v: 6, t: '右侧驶出' }, { v: 7, t: 'ABORT 中止' }, { v: 8, t: 'COMPLETE 完成' },
+          { v: 9, t: 'SEARCH 搜索车位' }, { v: 10, t: 'PAUSE 暂停' }, { v: 11, t: 'RESUME 继续' },
+          { v: 12, t: 'BEGIN 开始泊车' },
+        ], update: '/api/park/control', param: 'autoParkRequest', desc: '新建泊车动作的命令面；0 = 空闲' },
+        { key: 'selfParkRequest', label: '0x3F8 UI_selfParkRequest', type: 'select', options: [
+          { v: 0, t: 'NONE 空闲' }, { v: 1, t: '前进 FORWARD' }, { v: 2, t: '后退 REVERSE' },
+          { v: 3, t: 'ABORT 中止' }, { v: 4, t: 'PRIME 预置' }, { v: 5, t: 'PAUSE 暂停' },
+          { v: 6, t: 'RESUME 继续' }, { v: 7, t: 'AUTO 前进' }, { v: 8, t: 'AUTO 后退' },
+          { v: 9, t: 'AUTO 取消' }, { v: 10, t: 'AUTO 已预置' }, { v: 11, t: 'SMART 召唤' },
+          { v: 12, t: 'SMART 空操作' },
+        ], update: '/api/park/control', param: 'selfParkRequest', desc: '0x3F8 的值表与 0x293 不同（1=前进 2=后退）' },
+        { key: 'parkReqTxOk', label: '命令 TX 成功', type: 'readonly' },
+        { key: 'parkReqTxFail', label: '命令 TX 失败', type: 'readonly' },
+        { key: 'patch238Rejected', label: '0x238 位替换被拒', type: 'readonly', desc: '原厂帧校验不符时拒绝改写' },
+      ] },
+      { title: '智能召唤 / 遥控（0x3F8）', items: [
+        { key: '_holdFwd', label: '按住前进', type: 'hold', dir: 'fwd', actionText: '按住前进',
+          desc: '松手即停：700ms 内没有续发会下发 ABORT' },
+        { key: '_holdRev', label: '按住后退', type: 'hold', dir: 'rev', actionText: '按住后退',
+          desc: '松手即停：700ms 内没有续发会下发 ABORT' },
+        { key: 'holdActive', label: '遥控进行中', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'holdDir', label: '当前方向', type: 'readonly', map: { 0: '—', 1: '前进', 2: '后退' } },
+        { key: 'holdExpired', label: '死开关超时次数', type: 'readonly' },
+        { key: 'holdBlocked', label: '被门控阻止', type: 'readonly' },
+        { key: 'heartbeatEn', label: '召唤心跳', type: 'switch', update: '/api/park/control', param: 'heartbeat',
+          desc: '0x3F8 bits2..3 · 2bit 滚动计数，车端靠它判断遥控存活' },
+        { key: 'autoSummon', label: '自动召唤使能', type: 'switch', update: '/api/park/control', param: 'autoSummon',
+          desc: '0x3F8 bit10 · 仅置位，关闭不会清除车辆自身设置' },
+        { key: 'summonEntryType', label: '进入方式', type: 'select', options: [
+          { v: 0, t: 'STRAIGHT 直行' }, { v: 1, t: 'TURN_RIGHT 右转' },
+          { v: 2, t: 'TURN_LEFT 左转' }, { v: 3, t: 'SNA 不指定' },
+        ], update: '/api/park/control', param: 'entryType', desc: '0x3F8 bits26..27' },
+        { key: 'summonExitType', label: '退出方式', type: 'select', options: [
+          { v: 0, t: 'STRAIGHT 直行' }, { v: 1, t: 'TURN_RIGHT 右转' },
+          { v: 2, t: 'TURN_LEFT 左转' }, { v: 3, t: 'SNA 不指定' },
+        ], update: '/api/park/control', param: 'exitType', desc: '0x3F8 bits24..25' },
+        { key: 'summonReverseDist', label: '后退距离', type: 'number', min: 0, max: 63, param: 'reverseDist',
+          update: '/api/park/control', desc: '0x3F8 bits32..37 · 63 = 不指定' },
+        { key: 'smartSummonType', label: '智能召唤类型', type: 'select', options: [
+          { v: 0, t: 'PIN_DROP 定点' }, { v: 1, t: 'FIND_ME 来找我' },
+          { v: 2, t: 'SMART_AUTOPARK 智能泊入' }, { v: 3, t: 'SNA 不指定' },
+        ], update: '/api/park/control', param: 'smartSummonType', desc: '0x3F8 bits58..59' },
+        { key: 'selfParkTxOk', label: '0x3F8 TX 成功', type: 'readonly' },
+        { key: 'selfParkTxFail', label: '0x3F8 TX 失败', type: 'readonly' },
+        { key: 'abortTxOk', label: 'ABORT 已下发', type: 'readonly' },
+      ] },
+      { title: 'DAS 泊车 / 召唤状态', collapsed: true, items: [
+        { key: 'selfParkState', label: 'UI_selfParkState', type: 'readonly', map: { 43: 'REMOTE_ABORT', 44: 'CANCEL_AUTO_SUMMON', 47: 'DI_PANIC', 49: 'PAUSE', 50: 'RESUME', 51: 'REMOTE_PRE_ABORT', 52: 'USER_PAUSED', 255: 'SNA 不可用' } },
+        { key: 'dasAutoparkReady', label: 'DAS 泊车就绪', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'dasAutoParked', label: '已泊入', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'dasAutoparkWaitingBrake', label: '等待刹车确认', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'dasSummonAvailable', label: '召唤可用', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'dasSummonFwdLeash', label: '前进边界到达', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'dasSummonRvsLeash', label: '后退边界到达', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'dasSummonObstacle', label: '召唤障碍', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'dasSummonClearedGate', label: '召唤通路已清', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'selfParkAgeMs', label: '泊车状态时效', type: 'readonly', fmt: 'dash' },
+        { key: 'dasParkAgeMs', label: 'DAS 状态时效', type: 'readonly', fmt: 'dash' },
+      ] },
+      { title: '下发统计', collapsed: true, items: [
+        { key: 'armed', label: '保活中', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'armedAgeMs', label: '保活时效', type: 'readonly', fmt: 'dash' },
+        { key: 'goalTxOk', label: '目标 TX 成功', type: 'readonly' },
+        { key: 'goalTxFail', label: '目标 TX 失败', type: 'readonly' },
+        { key: 'goalBlocked', label: '被门控阻止', type: 'readonly' },
+        { key: 'gateStops', label: '保活超时停止', type: 'readonly' },
+        { key: 'muxOk', label: '位替换 TX 成功', type: 'readonly' },
+        { key: 'muxFail', label: '位替换 TX 失败', type: 'readonly' },
+        { key: 'muxSkipped', label: '位替换跳过', type: 'readonly' },
+        { key: 'lastGoalAgeMs', label: '上次目标帧', type: 'readonly', fmt: 'dash' },
+        { key: 'factoryTxOk', label: '工厂召唤 0x425 TX 成功', type: 'readonly' },
+        { key: 'factoryTxFail', label: '工厂召唤 0x425 TX 失败', type: 'readonly' },
+        { key: 'udsTxOk', label: 'UDS 0x64E TX 成功', type: 'readonly' },
+        { key: 'udsTxFail', label: 'UDS 0x64E TX 失败', type: 'readonly' },
+        { key: 'panicLatched', label: 'PANIC 闭锁', type: 'readonly', map: { true: '已闭锁', false: '—' } },
+        { key: 'sessionAgeMs', label: '本会话时长', type: 'readonly', fmt: 'dash' },
+      ] },
+      { title: '泊车路径控制（0x21E）', items: [
+        { key: 'parkStatus', label: '泊车状态', type: 'readonly', map: PARK_STATUS_ENUM },
+        { key: 'abortReason', label: '中止原因', type: 'readonly', map: PARK_ABORT_ENUM },
+        { key: 'parkInstruction', label: '泊车指令', type: 'readonly', map: PARK_INSTR_ENUM },
+        { key: 'maxVelocityDeci', label: '最大速度 (0.1kph)', type: 'readonly' },
+        { key: 'maneuverDistance', label: '机动距离 (cm)', type: 'readonly' },
+        { key: 'angleActive', label: '角度控制中', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'angleRequestDeci', label: '角度请求 (0.1°)', type: 'readonly' },
+        { key: 'pscAgeMs', label: '数据时效 (ms)', type: 'readonly', fmt: 'dash' },
+      ] },
+      { title: '可泊位判定', collapsed: true, items: [
+        { key: 'parallelSpace', label: '平行车位空间', type: 'readonly', map: PARK_SPACE_ENUM },
+        { key: 'crossSpace', label: '垂直车位空间', type: 'readonly', map: PARK_SPACE_ENUM },
+        { key: 'parallelRight', label: '右侧可平行泊', type: 'readonly', map: PARKABLE_ENUM },
+        { key: 'parallelLeft', label: '左侧可平行泊', type: 'readonly', map: PARKABLE_ENUM },
+        { key: 'crossRight', label: '右侧可垂直泊', type: 'readonly', map: PARKABLE_ENUM },
+        { key: 'crossLeft', label: '左侧可垂直泊', type: 'readonly', map: PARKABLE_ENUM },
+      ] },
+      { title: '召唤状态', items: [
+        { key: 'summonState', label: 'EPBL 召唤状态', type: 'readonly', map: SUMMON_STATE_ENUM },
+        { key: 'summonEnabled', label: 'EPBL 召唤使能', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'epblSummonFault', label: 'EPBL 故障码', type: 'readonly' },
+        { key: 'apbSummonUnavail', label: 'APB 不可用原因', type: 'readonly', map: APB_UNAVAIL_ENUM },
+        { key: 'diSummonPanic', label: '召唤急停标志', type: 'readonly', map: { true: '触发', false: '—' } },
+        { key: 'epblAgeMs', label: 'EPBL 时效 (ms)', type: 'readonly', fmt: 'dash' },
+      ] },
+      { title: '系统与时效', collapsed: true, items: [
+        { key: 'parkSysState', label: 'PARK 系统状态', type: 'readonly' },
+        { key: 'parkStatusAgeMs', label: 'PARK_status 时效 (ms)', type: 'readonly', fmt: 'dash' },
+        { key: 'apbAgeMs', label: 'APB 时效 (ms)', type: 'readonly', fmt: 'dash' },
+        { key: 'diAgeMs', label: 'DI 时效 (ms)', type: 'readonly', fmt: 'dash' },
+      ] },
+    ],
+  },
+
+  gpio: {
+    title: 'CAN GPIO', subtitle: '三路 CAN 引脚映射与运行状态（只读）', icon: '⚙',
+    stats: '/api/system/can-gpio',
+    groups: [
+      { title: '运行状态', items: [
+        { key: '_gpioValid', label: '配置生效', type: 'readonly', map: { true: '生效', false: '未生效' } },
+        { key: '_gpioReboot', label: '需要重启', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: '_gpioStopped', label: 'CAN 已停止', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'error', label: '错误信息', type: 'readonly' },
+      ] },
+      { title: '引脚映射（当前生效）', items: [
+        { key: '_gpio1', label: 'CAN1', type: 'readonly' },
+        { key: '_gpio2', label: 'CAN2', type: 'readonly' },
+        { key: '_gpio3', label: 'CAN3', type: 'readonly' },
+      ] },
+      { title: '出厂默认', collapsed: true, items: [
+        { key: '_gpioDef1', label: 'CAN1 默认', type: 'readonly' },
+        { key: '_gpioDef2', label: 'CAN2 默认', type: 'readonly' },
+        { key: '_gpioDef3', label: 'CAN3 默认', type: 'readonly' },
+      ] },
+      { title: '说明', items: [
+        { key: '_gpioHint', label: '修改引脚', type: 'readonly' },
+      ] },
+    ],
+  },
+
+  alc: {
+    title: '自动变道', subtitle: 'Auto Lane Change · 实验性', icon: '⇄',
+    stats: '/api/lab/auto-lane-change/stats', update: '/api/lab/auto-lane-change/update',
+    groups: [
+      { title: '0x293 自动变道', items: [
+        { key: 'autoLaneChangeEnabled', source: 'autoLaneChangeEnabled', label: '启用自动变道', type: 'switch', param: 'enabled' },
+        { key: 'autoLaneChangeTargetBus', label: '0x293 目标总线', type: 'select', options: [{ v: 1, t: 'CAN A' }, { v: 2, t: 'CAN B' }, { v: 3, t: 'A + B' }], param: 'bus' },
+      ] },
+      { title: '双总线监控', collapsed: true, items: [
+        { key: 'autoLaneChangeGateOpen', label: 'AP 门控', type: 'readonly', map: { true: 'OPEN', false: 'CLOSED' } },
+        { key: 'autoLaneChangeStockAValid', label: 'CAN A 原厂值', type: 'readonly', map: { true: 'VALID', false: 'INVALID' } },
+        { key: 'autoLaneChangeStockBAgeMs', label: 'CAN B 时效', type: 'readonly', fmt: 'dash' },
+        { key: 'autoLaneChangeStockBValid', label: 'CAN B 原厂值', type: 'readonly', map: { true: 'VALID', false: 'INVALID' } },
+        { key: 'autoLaneChangeTxAOk', label: 'TX A 成功', type: 'readonly' },
+        { key: 'autoLaneChangeTxAFail', label: 'TX A 失败', type: 'readonly' },
+        { key: 'autoLaneChangeTxBOk', label: 'TX B 成功', type: 'readonly' },
+        { key: 'autoLaneChangeTxBFail', label: 'TX B 失败', type: 'readonly' },
+        { key: 'autoLaneChangeBlockedA', label: 'A 因门控阻止', type: 'readonly' },
+        { key: 'autoLaneChangeBlockedB', label: 'B 因门控阻止', type: 'readonly' },
+        { key: 'autoLaneChangeLastTxValid', label: '上次强制 TX', type: 'readonly', map: { true: '有效', false: '—' } },
+        { key: 'autoLaneChangeLastTxAgeMs', label: '上次 TX 时效', type: 'readonly', fmt: 'dash' },
+      ] },
+    ],
+  },
+
+  ulc: {
+    title: '变道组合器', subtitle: 'ULC · 0x3F8', icon: '⇆',
+    stats: '/api/ulc/stats', update: '/api/ulc/update',
+    groups: [
+      { title: '变道选项', items: [
+        { key: 'confirm', source: 'stalkConfirmEnabled', label: '免确认变道', type: 'switch', desc: '清除 0x3F8 bit1' },
+        { key: 'timing', source: 'stalkConfirmTimingMode', label: 'AP 启动前应用', type: 'switch' },
+        { key: 'alcOff', label: '非高速 ALC', type: 'switch' },
+        { key: 'ulcOff', label: 'ULC 非高速模式', type: 'select', options: [{ v: 'stock', t: '原厂' }, { v: 0, t: '关' }, { v: 1, t: '开' }] },
+        { key: 'blind', label: 'ULC 盲点', type: 'select', options: [{ v: 'stock', t: '原厂' }, { v: 0, t: '标准' }, { v: 1, t: '激进' }, { v: 2, t: 'MAD MAX' }] },
+      ] },
+      { title: 'TX 监控', collapsed: true, items: [
+        { key: 'txOk', label: 'TX 总成功', type: 'readonly' },
+        { key: 'txFail', label: 'TX 总失败', type: 'readonly' },
+        { key: 'stalkConfirmTxOk', label: '免确认 TX 成功', type: 'readonly' },
+        { key: 'stalkConfirmTxFail', label: '免确认 TX 失败', type: 'readonly' },
+        { key: 'stalkConfirmTxBOk', label: 'CAN B TX 成功', type: 'readonly' },
+        { key: 'stalkConfirmTxBFail', label: 'CAN B TX 失败', type: 'readonly' },
+        { key: 'ulcOffHighwayTxOk', label: '非高速 TX 成功', type: 'readonly' },
+        { key: 'ulcOffHighwayTxFail', label: '非高速 TX 失败', type: 'readonly' },
+        { key: 'gateOpen', label: '门控', type: 'readonly', map: { true: 'OPEN', false: 'CLOSED' } },
+        { key: 'gateBlocked', label: '门控阻止', type: 'readonly' },
+        { key: 'gateRule', label: '门控规则', type: 'readonly' },
+      ] },
+      { title: '原厂值监控', collapsed: true, items: [
+        { key: 'stockStalkConfirm', label: '原厂免确认', type: 'readonly' },
+        { key: 'stockStalkConfirmValid', label: '原厂值有效', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'stockAlcOffHighway', label: '原厂 ALC', type: 'readonly' },
+        { key: 'stockUlcBlindSpot', label: '原厂盲点', type: 'readonly' },
+        { key: 'stockUlcOffHighway', label: '原厂非高速', type: 'readonly' },
+        { key: 'driverAssistAgeBMs', label: 'CAN B 底盘时效', type: 'readonly', fmt: 'dash' },
+        { key: 'driverAssistBit1B', label: 'CAN B bit1', type: 'readonly' },
+        { key: 'driverAssistHzB', label: 'CAN B Hz', type: 'readonly' },
+        { key: 'driverAssistRawB', label: 'CAN B 原始值', type: 'readonly' },
+      ] },
+    ],
+  },
+
+  pedal: {
+    title: '踏板响应', subtitle: 'Drive Response · 会话级', icon: '⌁',
+    stats: '/api/pedalmap/stats', update: '/api/pedalmap/set?mode=',
+    groups: [
+      { title: '驾驶响应', items: [
+        { key: '_mode', label: '响应模式', type: 'select', options: [
+          { v: 'stock', t: '原厂' }, { v: 'chill', t: 'Chill' }, { v: 'sport', t: '运动' }, { v: 'performance', t: '性能' },
+        ] },
+      ] },
+      { title: 'TX 监控', collapsed: true, items: [
+        { key: 'valid', label: '原厂值有效', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'stockName', label: '原厂响应', type: 'readonly' },
+        { key: 'targetName', label: '会话目标', type: 'readonly' },
+        { key: 'originRaw', label: '会话来源', type: 'readonly' },
+        { key: 'overrideActive', label: '覆盖生效', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'blocked', label: '因门控阻止', type: 'readonly' },
+        { key: 'immediateTxOk', label: '立即 TX 成功', type: 'readonly' },
+        { key: 'immediateTxFail', label: '立即 TX 失败', type: 'readonly' },
+        { key: 'followTxOk', label: '跟随 TX 成功', type: 'readonly' },
+        { key: 'followTxFail', label: '跟随 TX 失败', type: 'readonly' },
+        { key: 'txOk', label: 'TX 总成功', type: 'readonly' },
+        { key: 'txFail', label: 'TX 总失败', type: 'readonly' },
+        { key: 'ageMs', label: '0x334 时效', type: 'readonly', fmt: 'dash' },
+      ] },
+    ],
+  },
+
+  apDrive: {
+    title: 'AP 加速与动能回收', subtitle: 'AP 中使用 Chill 加速', icon: '↟',
+    stats: '/api/features/status', update: '/api/features/ap-drive-profile',
+    groups: [
+      { title: 'AP 驾驶档案', items: [
+        { key: 'apDriveProfile', label: '启用 AP 驾驶档案', type: 'switch' },
+        { key: 'apDriveProfileRegenRaw', label: '能量回收', type: 'select', options: [{ v: 20, t: '标准' }, { v: 10, t: '减少' }, { v: 1, t: '最小' }], param: 'regen' },
+      ] },
+      { title: '状态监控', collapsed: true, items: [
+        { key: 'apDriveProfileSupported', label: '支持', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'apDriveProfileRegenName', label: '回收等级', type: 'readonly' },
+      ] },
+    ],
+  },
+
+  preheat: {
+    title: '电池预热', subtitle: 'Battery Preheating · Beta', icon: '♨',
+    stats: '/api/preheat/stats', update: '/api/preheat/set',
+    groups: [
+      { title: '预热', items: [
+        { key: 'enabled', label: '启用电池预热', type: 'switch' },
+        { key: 'targetC', label: '自动关闭温度', type: 'select', options: [
+          { v: 20, t: '20°C' }, { v: 25, t: '25°C' }, { v: 30, t: '30°C' }, { v: 35, t: '35°C' },
+          { v: 40, t: '40°C' }, { v: 45, t: '45°C' }, { v: 50, t: '50°C' },
+        ] },
+      ] },
+      { title: '运行监控', collapsed: true, items: [
+        { key: 'supported', label: '支持', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'targetReached', label: '已达目标', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'active', label: '预热中', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'heatingActive', label: '加热中', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'blocked', label: '门控', type: 'readonly', map: { true: 'BLOCK', false: 'ALLOW' } },
+        { key: 'blockedReason', label: '门控原因', type: 'readonly' },
+        { key: 'autoOffReason', label: '自动关闭原因', type: 'readonly' },
+        { key: 'lastSkipReason', label: '上次跳过原因', type: 'readonly' },
+        { key: 'txOk', label: 'TX 成功', type: 'readonly' },
+        { key: 'txFail', label: 'TX 失败', type: 'readonly' },
+        { key: 'ptPackAvgC', label: '电池包平均温度', type: 'readonly', unit: ' °C' },
+        { key: 'ptMaxPackC', label: '电池包最高温度', type: 'readonly', unit: ' °C' },
+        { key: 'ptAmbientC', label: '环境温度', type: 'readonly', unit: ' °C' },
+        { key: 'statorHeatKw', label: '定子加热功率', type: 'readonly', unit: ' kW' },
+      ] },
+    ],
+  },
+
+  fsd: {
+    title: 'FSD 可视化', subtitle: '实验性 · 会阻断 AP 激活', icon: '◇',
+    stats: '/api/fsd/stats', update: '/api/fsd/update',
+    warn: '实验性功能：此设置会阻断 AP 激活，并可能触发自动泊车错误。请谨慎使用。',
+    groups: [
+      { title: 'FSD 可视化', items: [
+        { key: 'enabled', label: '启用 FSD 注入', type: 'switch' },
+        { key: 'suspendDuringAp', label: 'AP 期间暂停', type: 'switch' },
+        { key: '_fsdField', label: 'FSD Visualisation', type: 'switch' },
+      ] },
+      { title: '运行监控', collapsed: true, items: [
+        { key: 'apBlocked', label: 'AP 阻断', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'values', label: '注入值', type: 'readonly' },
+        { key: 'mux0Fresh', label: 'mux0 新鲜', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'mux2Fresh', label: 'mux2 新鲜', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'txOk', label: 'TX 成功', type: 'readonly' },
+        { key: 'txFail', label: 'TX 失败', type: 'readonly' },
+      ] },
+    ],
+  },
+
+  smartshift: {
+    title: 'SmartShift 自动换挡', subtitle: '实验性自动换挡 · kl79613', icon: '⇅',
+    stats: '/api/smartshift/stats', update: '/api/smartshift/update',
+    groups: [
+      { title: '主控', items: [
+        { key: '_exec', label: '自动换挡', type: 'switch', desc: '刹车确认后允许 BODY 换挡请求' },
+        { key: 'requireSeatbelt', label: '要求系好安全带', type: 'switch' },
+        { key: 'steeringFallback', label: 'D/R 转向确认', type: 'switch' },
+        { key: 'parkSteeringFallback', label: '停车挡转向选择', type: 'switch' },
+        { key: 'requireSteering', label: 'D/R 障碍物转向确认', type: 'switch' },
+      ] },
+      { title: '参数', collapsed: true, items: [
+        { key: '_protocol', label: '协议', type: 'select', options: [{ v: 'AUTO', t: '自动' }, { v: 'V12', t: 'V12 · 0x229' }, { v: 'V13V14', t: 'V13/V14 · 0x678' }] },
+        { key: 'speedBus', label: '车速源', type: 'select', options: [{ v: 0, t: 'BODY' }, { v: 1, t: 'CHASSIS' }, { v: 2, t: 'PARTY' }] },
+        { key: 'maxSpeedKph', label: '最大换挡车速 (km/h)', type: 'number', min: 0, max: 8 },
+        { key: 'hardCutSpeedKph', label: '硬切断车速 (km/h)', type: 'number', min: 1, max: 30 },
+        { key: 'cooldownMs', label: '冷却 (ms)', type: 'number', min: 0, max: 10000 },
+        { key: 'obstacleThresholdCm', label: '障碍阈值 (cm)', type: 'number', min: 1, max: 499 },
+        { key: 'parkConfirmDeg', label: 'P 档转向角 (°)', type: 'number', min: 1, max: 720 },
+        { key: 'driveReverseConfirmDeg', label: 'D/R 转向角 (°)', type: 'number', min: 1, max: 720 },
+        { key: 'obstacleConfirmDeg', label: '障碍转向角 (°)', type: 'number', min: 1, max: 720 },
+      ] },
+      { title: '监控', collapsed: true, items: [
+        { key: 'state', label: '执行状态', type: 'readonly' },
+        { key: 'target', label: '候选档位', type: 'readonly' },
+        { key: 'reason', label: '门控原因', type: 'readonly' },
+        { key: 'lastTxAgeMs', label: '上次 TX', type: 'readonly', fmt: 'dash' },
+        { key: 'configWriteOk', label: '配置写入', type: 'readonly', map: { true: 'OK', false: 'FAIL' } },
+      ] },
+    ],
+  },
+
+  country: {
+    title: '国家 / 地图伪装', subtitle: 'Country & Map Region Spoof', icon: '◎',
+    stats: '/api/country/stats', update: '/api/country/update',
+    groups: [
+      { title: '区域', items: [
+        { key: 'countryMode', label: '国家预设', type: 'select', options: [
+          { v: 0, t: '原厂' }, { v: 1, t: '美国' }, { v: 2, t: '韩国' }, { v: 3, t: '新西兰' },
+        ] },
+        { key: 'mapMode', label: '地图区域', type: 'select', options: [
+          { v: 0, t: '原厂' }, { v: 1, t: '美国 · 0' }, { v: 2, t: '韩国 · 7' },
+        ] },
+        { key: 'autopilotMode', label: '辅助驾驶等级', type: 'select', param: 'autopilot', options: [
+          { v: 0, t: '原厂 · 不改' }, { v: 1, t: 'HIGHWAY 基础' },
+          { v: 2, t: 'ENHANCED · EAP' }, { v: 3, t: 'SELF_DRIVING · FSD' },
+          { v: 4, t: 'BASIC' },
+        ], desc: '0x7FF mux2 GTW_autopilot bits42..44 · 每 100ms 一帧回写' },
+      ] },
+      { title: '门控与 TX', collapsed: true, items: [
+        { key: 'countrySupported', label: '支持', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'gateAllowed', label: '门控', type: 'readonly', map: { true: 'ALLOW', false: 'BLOCK' } },
+        { key: 'countryGateOpen', label: '国家门控', type: 'readonly', map: { true: 'OPEN', false: 'CLOSED' } },
+        { key: 'countryActive', label: '国家注入', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'mapActive', label: '地图注入', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'autopilotModeName', label: '当前写入值', type: 'readonly' },
+        { key: 'autopilotActive', label: '辅助等级注入', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'countryTxOk', label: 'TX 成功', type: 'readonly' },
+        { key: 'countryTxFail', label: 'TX 失败', type: 'readonly' },
+        { key: 'countryBlocked', label: '因门控阻止', type: 'readonly' },
+        { key: 'countryLastAgeMs', label: '上次 TX 时效', type: 'readonly', fmt: 'dash' },
+        { key: 'countryLastResult', label: '上次结果', type: 'readonly' },
+        { key: 'countryLastBus', label: '上次总线', type: 'readonly' },
+      ] },
+      { title: 'RX 与原厂值', collapsed: true, items: [
+        { key: 'countryRx238', label: 'RX 0x238', type: 'readonly' },
+        { key: 'countryRx7ffA', label: 'RX 0x7FF A', type: 'readonly' },
+        { key: 'countryRx7ffB', label: 'RX 0x7FF B', type: 'readonly' },
+        { key: 'r79StockValid', label: '原厂值有效', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'r79StockBit19', label: '原厂 BIT19', type: 'readonly' },
+        { key: 'r79StockBit47', label: '原厂 BIT47', type: 'readonly' },
+        { key: 'r79StockAgeMs', label: '原厂值时效', type: 'readonly', fmt: 'dash' },
+      ] },
+    ],
+  },
+
+  continuousAp: {
+    title: 'Continuous AP', subtitle: '连续驾驶辅助 · 实验性', icon: '∞',
+    stats: '/api/continuous-ap/config', update: '/api/continuous-ap/config',
+    groups: [
+      { title: '重新激活', items: [
+        { key: 'enabled', label: '启用', type: 'switch' },
+        { key: 'method', label: '重新激活方式', type: 'select', options: [
+          { v: 0, t: '请选择' }, { v: 1, t: '拨杆下压两次' }, { v: 2, t: '滚动单击' }, { v: 3, t: '滚动双击' },
+        ] },
+      ] },
+      { title: '状态监控', collapsed: true, items: [
+        { key: 'supported', label: '支持', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'effectiveEnabled', label: '实际生效', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'route', label: '注入路由', type: 'readonly' },
+        { key: 'state', label: '状态', type: 'readonly' },
+        { key: 'blockedReason', label: '阻止原因', type: 'readonly' },
+        { key: 'lastCancelReason', label: '上次取消原因', type: 'readonly' },
+        { key: 'signalReadiness', label: '信号就绪', type: 'readonly' },
+        { key: 'attempts', label: '尝试次数', type: 'readonly' },
+        { key: 'txOk', label: 'TX 成功', type: 'readonly' },
+        { key: 'txFail', label: 'TX 失败', type: 'readonly' },
+        { key: 'releasePending', label: '释放等待', type: 'readonly', map: { true: '是', false: '否' } },
+      ] },
+      { title: '输入状态', collapsed: true, items: [
+        { key: 'rxApStatus', label: 'AP 输入', type: 'readonly' },
+        { key: 'rxTurnStatus', label: '转向灯输入', type: 'readonly' },
+        { key: 'rxBrakeStatus', label: '制动输入', type: 'readonly' },
+        { key: 'rxGearStatus', label: '挡位输入', type: 'readonly' },
+        { key: 'rxTorqueStatus', label: '转向扭矩输入', type: 'readonly' },
+        { key: 'rxControlStatus', label: '控制输入', type: 'readonly' },
+      ] },
+    ],
+  },
+
+  isa: {
+    title: 'ISA 提示音抑制', subtitle: '关闭智能限速辅助报警音', icon: '♪',
+    stats: '/api/isa-suppression/config', update: '/api/isa-suppression/config',
+    groups: [
+      { title: '', items: [{ key: 'enabled', label: '启用抑制', type: 'switch' }] },
+      { title: '状态', collapsed: true, items: [
+        { key: 'supported', label: '支持', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'active', label: '生效', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'route', label: '路由', type: 'readonly' },
+        { key: 'modified', label: '已修改', type: 'readonly' },
+        { key: 'txOk', label: 'TX 成功', type: 'readonly' },
+        { key: 'txFail', label: 'TX 失败', type: 'readonly' },
+      ] },
+    ],
+  },
+
+  driverMonitor: {
+    title: '驾驶员监控', subtitle: '关闭车内摄像头驾驶员监控', icon: '◉',
+    stats: '/api/driver-monitoring/config', update: '/api/driver-monitoring/config',
+    groups: [
+      { title: '', items: [{ key: 'enabled', label: '禁用驾驶员监控', type: 'switch' }] },
+      { title: '状态', collapsed: true, items: [
+        { key: 'supported', label: '支持', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'active', label: '生效', type: 'readonly', map: { true: '是', false: '否' } },
+      ] },
+    ],
+  },
+
+  service: {
+    title: '服务模式', subtitle: 'Service Mode', icon: '⚙',
+    stats: '/api/service-mode/stats',
+    warn: 'TLSSC Restore 可能导致车辆功能被封禁，请谨慎操作。',
+    groups: [
+      { title: '服务模式', items: [
+        { key: 'canEnter', label: '可进入', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: '_enter', label: '进入服务模式', type: 'action', actionText: '发送', desc: '一次性发送，需在车机屏幕确认', action: { path: '/api/service-mode/enter' } },
+      ] },
+      { title: '状态', collapsed: true, items: [
+        { key: 'chinaRestore', label: 'TLSSC Restore', type: 'readonly', map: { true: '已保存', false: '—' } },
+        { key: 'restoreTxOk', label: '恢复 TX 成功', type: 'readonly' },
+        { key: 'restoreTxFail', label: '恢复 TX 失败', type: 'readonly' },
+        { key: '_restore', label: '恢复出厂 TLSSC', type: 'action', actionText: '恢复', action: { path: '/api/service-mode/restore' } },
+      ] },
+    ],
+  },
+
+  research: {
+    title: 'CAN 研究录制', subtitle: 'Research Capture', icon: '⦿',
+    stats: '/api/researchcapture/stats',
+    groups: [
+      { title: '录制', items: [
+        { key: 'captureMode', label: '录制模式', type: 'select', options: [{ v: 'SNAPSHOT', t: '快照' }, { v: 'RAW_TRANSITION', t: '原始转换' }], update: '/api/researchcapture/mode' },
+        { key: 'preMs', label: '前置窗口', type: 'select', options: [{ v: 2000, t: '2s' }, { v: 5000, t: '5s' }, { v: 10000, t: '10s' }, { v: 15000, t: '15s' }], update: '/api/researchcapture/config', param: 'preMs' },
+        { key: 'postMs', label: '后置窗口', type: 'select', options: [{ v: 2000, t: '2s' }, { v: 5000, t: '5s' }, { v: 10000, t: '10s' }], update: '/api/researchcapture/config', param: 'postMs' },
+        { key: '_start', label: '立即抓取', type: 'action', actionText: '抓取', action: { path: '/api/researchcapture/start' } },
+      ] },
+      { title: '状态监控', collapsed: true, items: [
+        { key: 'state', label: '状态', type: 'readonly' },
+        { key: 'capturing', label: '录制中', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'fullReason', label: '满载原因', type: 'readonly' },
+        { key: 'segment', label: '分段', type: 'readonly' },
+        { key: 'completedSegments', label: '已完成分段', type: 'readonly' },
+        { key: 'requests', label: '请求', type: 'readonly' },
+        { key: 'ignored', label: '忽略', type: 'readonly' },
+        { key: 'dropped', label: '丢弃', type: 'readonly' },
+        { key: 'memoryBytes', label: '内存占用', type: 'readonly', unit: ' B' },
+        { key: 'rawRingUsagePct', label: 'RAW 环形使用', type: 'readonly', unit: '%' },
+        { key: 'autoQualifiedTransitions', label: 'AUTO 符合条件', type: 'readonly' },
+        { key: 'autoTriggerCount', label: 'AUTO 触发', type: 'readonly' },
+        { key: 'autoOpenCount', label: 'AUTO 开放', type: 'readonly' },
+        { key: 'autoBlockedCount', label: 'AUTO 阻止', type: 'readonly' },
+        { key: 'virtualLaneWidth', label: '0x239 虚拟车道宽', type: 'readonly' },
+        { key: 'laneViewRange', label: '0x239 视野范围', type: 'readonly' },
+      ] },
+    ],
+  },
+
+  wireless: {
+    title: '无线连接', subtitle: '蓝牙总开关 · Wi-Fi 接入点', icon: '⌁',
+    stats: '/api/wifi/status',
+    groups: [
+      { title: '蓝牙', items: [
+        { key: '_btMaster', label: '蓝牙总开关', type: 'switch', desc: '关闭后 BLE 从机通道也会消失，手机将无法蓝牙连接', action: { on: '/api/features/s3xy?enabled=1', off: '/api/features/s3xy?enabled=0' } },
+        { key: '_btAuto', label: 'S3XY 自动连接', type: 'switch', action: { on: '/api/s3xy/auto-enable', off: '/api/s3xy/auto-disable' } },
+        { key: 'bleStartupAllowed', label: 'BLE 启动允许', type: 'readonly', map: { true: '是', false: '否' } },
+      ] },
+      { title: 'Wi-Fi 接入点', items: [
+        { key: 'ssid', label: 'Wi-Fi 名称 (SSID)', type: 'text', placeholder: 'P4-CAN-XXXX' },
+        { key: 'password', label: '新密码', type: 'text', placeholder: '留空保留当前密码', password: true },
+        { key: '_wifiApply', label: '应用 Wi-Fi 设置', type: 'action', actionText: '应用', desc: '应用后手机会与设备断开，请重新连接设备热点', action: { path: '/api/wifi/apply', params: { ssid: '@ssid', password: '@password' } } },
+        { key: 'ip', label: '设备 IP', type: 'readonly' },
+        { key: 'networkState', label: '网络状态', type: 'readonly' },
+        { key: 'hostedWifiStarted', label: 'Wi-Fi 已启动', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'passwordIsDefault', label: '默认密码', type: 'readonly', map: { true: '是（建议修改）', false: '已修改' } },
+      ] },
+      { title: '无线电自愈', collapsed: true, items: [
+        { key: 'hostedInitialized', label: 'C6 已初始化', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'bleStartupAllowed', label: 'AP 就绪', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'recoveryStage', label: '自愈阶段', type: 'readonly', map: { 0: '待机', 1: '重试中', 2: '重启中', 3: '已放弃（需断电）' } },
+        { key: 'recoveryAttempts', label: '已重试轮次', type: 'readonly' },
+        { key: 'recoveryReboots', label: '已自动重启', type: 'readonly' },
+        { key: 'recoveryNote', label: '最近状态', type: 'readonly' },
+        { key: '_wifiRecover', label: '立即重试无线电', type: 'action', actionText: '重试', desc: '重新启动 AP（C6 无响应时可试）', action: { path: '/api/wifi/recover' } },
+      ] },
+      { title: '重置', collapsed: true, items: [
+        { key: '_btReset', label: '重置蓝牙数据', type: 'action', actionText: '重置', desc: '清除已配对按键与 BLE 信息，设备会重启', action: { path: '/api/s3xy/reset-all' } },
+      ] },
+    ],
+  },  summon: {
+    title: '召唤状态',
+    subtitle: 'Summon 会话 · 挡位 · 负载削减（只读）',
+    icon: '⌘',
+    stats: '/api/summon/stats',
+    groups: [
+      { title: '会话', items: [
+        { key: 'summon', label: '召唤中', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'parked', label: '驻车', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'ap', label: 'AP', type: 'readonly', map: { true: '激活', false: '未激活' } },
+        { key: 'priorityStateName', label: '优先级状态', type: 'readonly' },
+        { key: 'canStateName', label: 'CAN 状态', type: 'readonly' },
+        { key: 'transportBusName', label: '传输总线', type: 'readonly' },
+      ] },
+      { title: '挡位与数据', collapsed: true, items: [
+        { key: 'gearSourceName', label: '挡位来源', type: 'readonly' },
+        { key: 'gearBusName', label: '挡位总线', type: 'readonly' },
+        { key: 'confirmedGearStateName', label: '已确认挡位', type: 'readonly' },
+        { key: 'confirmedGearSourceName', label: '确认来源', type: 'readonly' },
+        { key: 'confirmedGearTransitions', label: '挡位变化次数', type: 'readonly' },
+        { key: 'acaValid', label: 'ACA 有效', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'acaFresh', label: 'ACA 新鲜', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'acaAgeMs', label: 'ACA 时效', type: 'readonly', fmt: 'dash' },
+        { key: 'sprValid', label: 'SPR 有效', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'sprFresh', label: 'SPR 新鲜', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'remoteStartupEvidence', label: '远程启动证据', type: 'readonly' },
+      ] },
+      { title: '负载削减与队列', collapsed: true, items: [
+        { key: 'loadSheddingActive', label: '负载削减', type: 'readonly', map: { true: '进行中', false: '—' } },
+        { key: 'activeShed', label: '当前削减', type: 'readonly' },
+        { key: 'nonSummonShed', label: '非召唤削减', type: 'readonly' },
+        { key: 'parkSoftShed', label: '驻车软削减', type: 'readonly' },
+        { key: 'readyShed', label: 'READY 削减', type: 'readonly' },
+        { key: 'txQueueNow', label: 'TX 队列当前', type: 'readonly' },
+        { key: 'txQueueMax', label: 'TX 队列最大', type: 'readonly' },
+        { key: 'txOk', label: 'TX 成功', type: 'readonly' },
+        { key: 'txFail', label: 'TX 失败', type: 'readonly' },
+      ] },
+      { title: 'R79 与 RX', collapsed: true, items: [
+        { key: 'r79RetryPending', label: 'R79 重试等待', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'r79RetryIndex', label: '重试序号', type: 'readonly' },
+        { key: 'r79RetryTxOk', label: '重试 TX 成功', type: 'readonly' },
+        { key: 'r79RetryTxFail', label: '重试 TX 失败', type: 'readonly' },
+        { key: 'r79RetryExhausted', label: '重试耗尽', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'rx280', label: 'RX 0x280', type: 'readonly' },
+        { key: 'rx390', label: 'RX 0x390', type: 'readonly' },
+        { key: 'rx921', label: 'RX 0x921', type: 'readonly' },
+        { key: 'rx1016', label: 'RX 0x1016', type: 'readonly' },
+      ] },
+    ],
+  },
+
+  diag: {
+    title: '系统诊断',
+    subtitle: '固件 / 内存 / 网络 / CAN / 恢复（只读）',
+    icon: '◫',
+    stats: '/api/system/stats',
+    groups: [
+      { title: '固件与运行', items: [
+        { key: 'fwVersion', label: '固件版本', type: 'readonly' },
+        { key: 'chipModel', label: '芯片', type: 'readonly' },
+        { key: 'cpuCores', label: '核心数', type: 'readonly' },
+        { key: 'cpuFreqMHz', label: '主频', type: 'readonly', unit: ' MHz' },
+        { key: 'uptimeS', label: '运行时间', type: 'readonly', fmt: 'uptime' },
+      ] },
+      { title: '内存', collapsed: true, items: [
+        { key: 'freeHeap', label: '空闲 Heap', type: 'readonly', fmt: 'kb' },
+        { key: 'minFreeHeap', label: '最低 Heap', type: 'readonly', fmt: 'kb' },
+        { key: 'largestHeapBlock', label: '最大块', type: 'readonly', fmt: 'kb' },
+        { key: 'internalRamFreeBytes', label: '内部 RAM 空闲', type: 'readonly', fmt: 'kb' },
+        { key: 'internalRamMinFreeBytes', label: '内部 RAM 最低', type: 'readonly', fmt: 'kb' },
+        { key: 'psramFreeBytes', label: 'PSRAM 空闲', type: 'readonly', fmt: 'kb' },
+        { key: 'psramMinFreeBytes', label: 'PSRAM 最低', type: 'readonly', fmt: 'kb' },
+      ] },
+      { title: '任务栈水位', collapsed: true, items: [
+        { key: 'stackCanA', label: 'CAN A', type: 'readonly', fmt: 'kb' },
+        { key: 'stackCanB', label: 'CAN B', type: 'readonly', fmt: 'kb' },
+        { key: 'stackCanSup', label: 'CAN 监督', type: 'readonly', fmt: 'kb' },
+        { key: 'stackWeb', label: 'Web', type: 'readonly', fmt: 'kb' },
+        { key: 'stackS3xy', label: 'S3XY', type: 'readonly', fmt: 'kb' },
+      ] },
+      { title: '网络 / C6', collapsed: true, items: [
+        { key: 'networkState', label: '网络状态', type: 'readonly' },
+        { key: 'hostedHostVersion', label: 'Hosted 主机版本', type: 'readonly' },
+        { key: 'hostedC6Version', label: 'C6 固件版本', type: 'readonly' },
+        { key: 'wifiStarted', label: 'Wi-Fi 已启动', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'apStarted', label: 'AP 已启动', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'apIp', label: 'AP IP', type: 'readonly' },
+        { key: 'apClients', label: 'AP 客户端', type: 'readonly' },
+      ] },
+      { title: 'CAN 总线', collapsed: true, items: [
+        { key: 'can1Name', label: 'CAN 1 角色', type: 'readonly' },
+        { key: 'can1State', label: 'CAN 1 状态', type: 'readonly' },
+        { key: 'can1Ready', label: 'CAN 1 Ready', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'can1TrafficOnline', label: 'CAN 1 在线', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'can1TrafficAgeMs', label: 'CAN 1 时效', type: 'readonly', fmt: 'dash' },
+        { key: 'can1RxCount', label: 'CAN 1 RX', type: 'readonly' },
+        { key: 'can1BusOffCount', label: 'CAN 1 BusOff', type: 'readonly' },
+        { key: 'can2Name', label: 'CAN 2 角色', type: 'readonly' },
+        { key: 'can2State', label: 'CAN 2 状态', type: 'readonly' },
+        { key: 'can2Ready', label: 'CAN 2 Ready', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'can2TrafficOnline', label: 'CAN 2 在线', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'can2TrafficAgeMs', label: 'CAN 2 时效', type: 'readonly', fmt: 'dash' },
+        { key: 'can2RxCount', label: 'CAN 2 RX', type: 'readonly' },
+        { key: 'can2BusOffCount', label: 'CAN 2 BusOff', type: 'readonly' },
+        { key: 'can3Name', label: 'CAN 3 角色', type: 'readonly' },
+        { key: 'can3State', label: 'CAN 3 状态', type: 'readonly' },
+        { key: 'can3Ready', label: 'CAN 3 Ready', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'can3TrafficOnline', label: 'CAN 3 在线', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'can3TrafficAgeMs', label: 'CAN 3 时效', type: 'readonly', fmt: 'dash' },
+        { key: 'can3RxCount', label: 'CAN 3 RX', type: 'readonly' },
+        { key: 'can3BusOffCount', label: 'CAN 3 BusOff', type: 'readonly' },
+      ] },
+      { title: '恢复与 OTA', collapsed: true, items: [
+        { key: 'nativeAReady', label: 'NativeA Ready', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'nativeAState', label: 'NativeA 状态', type: 'readonly' },
+        { key: 'twaiReady', label: 'TWAI Ready', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'nativeATrafficOnline', label: 'NativeA 在线', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'twaiTrafficOnline', label: 'TWAI 在线', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'nativeARxOverflowCount', label: 'RX 溢出', type: 'readonly' },
+        { key: 'otaInProgress', label: 'OTA 进行中', type: 'readonly', map: { true: '是', false: '否' } },
+        { key: 'otaStage', label: 'OTA 阶段', type: 'readonly' },
+        { key: 'otaAttempt', label: 'OTA 尝试', type: 'readonly' },
+        { key: 'otaBytes', label: 'OTA 已收字节', type: 'readonly' },
+        { key: 'otaTotal', label: 'OTA 总字节', type: 'readonly' },
+      ] },
+    ],
+  },
+
+  about: {
+    title: '关于',
+    subtitle: 'P4 智驾台 · 设备与固件信息',
+    icon: 'ⓘ',
+    stats: '/api/system/stats',
+    config: '/api/profile/status',
+    warn: '固件升级、文件下载、诊断 CSV 请连 Wi-Fi 打开 http://192.168.4.1 。',
+    groups: [
+      { title: '设备', items: [
+        { key: 'profileName', label: '车辆档案', type: 'readonly' },
+        { key: 'topologyName', label: 'CAN 拓扑', type: 'readonly' },
+        { key: 'canA', label: 'CAN A', type: 'readonly' },
+        { key: 'canB', label: 'CAN B', type: 'readonly' },
+        { key: 'canExtra', label: 'CAN 3', type: 'readonly' },
+        { key: 'fwVersion', label: '固件版本', type: 'readonly' },
+        { key: 'buildTime', label: '编译时间', type: 'readonly' },
+        { key: 'sourceEditTime', label: '源码编辑时间', type: 'readonly' },
+        { key: 'chipModel', label: '芯片', type: 'readonly' },
+        { key: 'uptimeS', label: '运行时间', type: 'readonly', fmt: 'uptime' },
+      ] },
+    ],
+  },
+};
+
+// 主屏快捷开关定义
+
+const QUICK = [
+  { key: 'nag', label: 'Nag Killer', icon: '◐', stateOn: '运行中', stateOff: '已关闭', panel: 'nag', update: '/api/nag/update?enabled' },
+  { key: 'blink', label: '自动转向灯', icon: '➤', stateOn: 'NOA 就绪', stateOff: '等待 NOA', panel: 'blink', update: '/api/blinkA/enable' },
+  { key: 'tlssc', label: 'TLSSC', icon: '⊘', stateOn: 'AP 受限', stateOff: '已关闭', panel: 'tlssc', update: '/api/summon/tlssc-enable' },
+  { key: 'alc', label: '越野 ALC', icon: '⇄', stateOn: '已开启', stateOff: 'OFF · 原厂', panel: 'ulc', update: '/api/ulc/update?alcOff' },
+];
+
+// 设置页分组（顺序即展示顺序）
+const SETTINGS_GROUPS = [
+  { title: '驾驶辅助', items: [
+    { panel: 'nag', name: 'Nag Killer', icon: '◐', desc: '扭矩注入 · 模式 A/B/C/H' },
+    { panel: 'nagModeH', name: '模式 H 调整', icon: '◑', desc: '峰值 / 载波 / HO 阈值' },
+    { panel: 'r79', name: 'R79 · 欧盟解锁', icon: '◈', desc: 'bit18 / HW3 注入' },
+    { panel: 'euUnlock', name: 'EU Unlock', icon: '⊕', desc: 'R79 AP 控制策略' },
+    { panel: 'isa', name: 'ISA 提示音抑制', icon: '♪' },
+    { panel: 'vision', name: '视觉速度控制', icon: '◗' },
+    { panel: 'continuousAp', name: 'Continuous AP', icon: '∞' },
+  ] },
+  { title: '车辆功能', items: [
+    { panel: 'blink', name: '自动转向灯', icon: '➤', desc: 'NOA 自动打灯' },
+    { panel: 'tlssc', name: 'TLSSC', icon: '⊘', desc: '交通灯 / 停止标志控制' },
+    { panel: 'alc', name: '自动变道', icon: '⇄', desc: '0x293 · 实验性' },
+    { panel: 'ulc', name: '变道组合器', icon: '⇆', desc: '0x3F8 · 免确认变道' },
+    { panel: 'pedal', name: '踏板响应', icon: '⌁' },
+    { panel: 'apDrive', name: 'AP 加速与动能回收', icon: '↟' },
+    { panel: 'preheat', name: '电池预热', icon: '♨', desc: 'Beta' },
+    { panel: 'driverMonitor', name: '驾驶员监控', icon: '◉', desc: '禁用监控' },
+  ] },
+  { title: '实验功能', items: [
+    { panel: 'fsd', name: 'FSD 可视化', icon: '◇', desc: '会阻断 AP · 谨慎' },
+    { panel: 'smartshift', name: 'SmartShift 自动换挡', icon: '⇅' },
+    { panel: 'country', name: '国家 / 地图伪装', icon: '◎' },
+    { panel: 'service', name: '服务模式', icon: '⚙' },
+    { panel: 'research', name: 'CAN 研究录制', icon: '⦿' },
+    { panel: 'park', name: '泊车 / 召唤', icon: '⛿', desc: 'Autopark · Summon 控制' },
+  ] },
+  { title: '系统', items: [
+    { panel: 'park', name: '泊车与召唤', icon: 'Ⓟ', desc: 'PARK / EPBL 状态监控' },
+    { panel: 'wireless', name: '无线连接', icon: '⌁', desc: '蓝牙总开关 · Wi-Fi' },
+    { panel: 'summon', name: '召唤状态', icon: '⌘', desc: '会话 / 挡位 / 负载削减' },
+    { panel: 'gpio', name: 'CAN GPIO', icon: '⚙', desc: '三路引脚映射（只读）' },
+    { panel: 'diag', name: '系统诊断', icon: '◫', desc: '内存 / 网络 / CAN / 恢复' },
+    { panel: 'about', name: '关于', icon: 'ⓘ', desc: '设备与固件信息' },
+  ] },
+];
+
+module.exports = { PANELS, QUICK, SETTINGS_GROUPS };

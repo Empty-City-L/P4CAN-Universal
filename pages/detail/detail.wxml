@@ -1,0 +1,132 @@
+<view class="app {{fixedThemeClass}}">
+  <nav-bar id="navBar" class="nav-bar-host" title="{{config.title}}" show-back="{{true}}" float="{{false}}" bind:themechange="onThemeChange" />
+  <view class="page-head">
+    <view class="page-title">{{config.title}}</view>
+    <view class="page-sub">{{config.subtitle}}</view>
+  </view>
+
+  <view class="tip" wx:if="{{config.warn}}">{{config.warn}}</view>
+
+  <!-- 二级面板入口 -->
+  <block wx:if="{{links.length > 0}}">
+    <view class="card card-tight">
+      <view class="row link-row" wx:for="{{links}}" wx:key="panel" data-panel="{{item.panel}}" bindtap="onLinkTap">
+        <view class="row-left">
+          <view class="row-name">{{item.label}}</view>
+          <view class="row-desc" wx:if="{{item.sub}}">{{item.sub}}</view>
+        </view>
+        <text class="chev">›</text>
+      </view>
+    </view>
+  </block>
+
+  <!-- 模式选择（Nag A/B/C/H） -->
+  <block wx:if="{{config.modes}}">
+    <view class="section-head"><text class="section-title">注入模式</text></view>
+    <view class="mode-list">
+      <view
+        class="mode-card {{currentMode === m.v ? 'active' : ''}}"
+        wx:for="{{config.modes}}"
+        wx:for-item="m"
+        wx:key="v"
+        data-v="{{m.v}}"
+        bindtap="onModeTap"
+      >
+        <view class="mode-badge">{{m.badge}}</view>
+        <view class="mode-info">
+          <view class="mode-name">{{m.name}} · {{m.sub}}</view>
+          <view class="mode-desc">{{m.desc}}</view>
+        </view>
+        <view class="mode-check" wx:if="{{currentMode === m.v}}">✓</view>
+      </view>
+    </view>
+  </block>
+
+  <!-- 字段分组（可折叠） -->
+  <block wx:for="{{renderGroups}}" wx:for-index="gi" wx:key="title">
+    <view class="section-head fold-head" data-idx="{{gi}}" bindtap="onToggleGroup">
+      <text class="section-title">{{item.title}}</text>
+      <text class="fold-arrow">{{item.collapsed ? '▸' : '▾'}}</text>
+    </view>
+    <view class="card card-tight" wx:if="{{!item.collapsed}}">
+      <view class="row" wx:for="{{item.items}}" wx:for-item="f" wx:key="key">
+
+        <!-- 开关 -->
+        <block wx:if="{{f.type === 'switch'}}">
+          <view class="row-left">
+            <view class="row-name">{{f.label}}</view>
+            <view class="row-desc" wx:if="{{f.desc}}">{{f.desc}}</view>
+          </view>
+          <switch checked="{{f.value}}" color="var(--accent)" data-key="{{f.key}}" bindchange="onSwitch" />
+        </block>
+
+        <!-- 下拉 -->
+        <block wx:elif="{{f.type === 'select'}}">
+          <view class="row-left">
+            <view class="row-name">{{f.label}}</view>
+            <view class="row-desc" wx:if="{{f.desc}}">{{f.desc}}</view>
+          </view>
+          <picker mode="selector" range="{{f.optionLabels}}" value="{{f.optionIndex}}" data-key="{{f.key}}" bindchange="onSelect">
+            <view class="select-pill">
+              <text>{{f.optionText}}</text>
+              <text class="select-arrow">▾</text>
+            </view>
+          </picker>
+        </block>
+
+        <!-- 数字 -->
+        <block wx:elif="{{f.type === 'number'}}">
+          <view class="row-left">
+            <view class="row-name">{{f.label}}</view>
+            <view class="row-desc" wx:if="{{f.desc}}">{{f.desc}}</view>
+          </view>
+          <view class="num-ctrl">
+            <view class="num-btn" data-key="{{f.key}}" data-delta="-1" bindtap="onNumStep">−</view>
+            <input class="num-input" type="digit" value="{{f.value}}" data-key="{{f.key}}" bindblur="onNumInput" />
+            <view class="num-btn" data-key="{{f.key}}" data-delta="1" bindtap="onNumStep">+</view>
+          </view>
+        </block>
+
+        <!-- 文本框 -->
+        <block wx:elif="{{f.type === 'text'}}">
+          <view class="row-left">
+            <view class="row-name">{{f.label}}</view>
+            <view class="row-desc" wx:if="{{f.desc}}">{{f.desc}}</view>
+          </view>
+          <input class="text-input" type="text" password="{{f.password}}" value="{{f.value}}" placeholder="{{f.placeholder}}" placeholder-class="ph" data-key="{{f.key}}" bindinput="onTextInput" />
+        </block>
+
+        <!-- 只读 -->
+        <block wx:elif="{{f.type === 'readonly'}}">
+          <view class="row-left"><view class="row-name">{{f.label}}</view></view>
+          <view class="row-val mono">{{f.value}}{{f.unit}}</view>
+        </block>
+
+        <!-- 按住遥控（死开关） -->
+        <block wx:elif="{{f.type === 'hold'}}">
+          <view class="row-left">
+            <view class="row-name">{{f.label}}</view>
+            <view class="row-desc" wx:if="{{f.desc}}">{{f.desc}}</view>
+          </view>
+          <view class="hold-btn {{holdKey === f.key ? 'active' : ''}}"
+                data-key="{{f.key}}"
+                bindtouchstart="onHoldStart"
+                bindtouchend="onHoldEnd"
+                bindtouchcancel="onHoldEnd">{{f.actionText || '按住'}}</view>
+        </block>
+
+        <!-- 动作按钮 -->
+        <block wx:elif="{{f.type === 'action'}}">
+          <view class="row-left">
+            <view class="row-name">{{f.label}}</view>
+            <view class="row-desc" wx:if="{{f.desc}}">{{f.desc}}</view>
+          </view>
+          <view class="action-btn" data-key="{{f.key}}" bindtap="onAction">{{f.actionText || '执行'}}</view>
+        </block>
+
+      </view>
+    </view>
+  </block>
+
+  <view class="tip tip-info">配置实时下发到设备。演示模式下开关仅影响本地预览，不会写入真实设备。</view>
+</view>

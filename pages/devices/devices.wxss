@@ -1,0 +1,39 @@
+.overview { display: flex; }
+.ov-item { flex: 1; text-align: center; }
+.ov-item:not(:last-child) { border-right: 2rpx solid var(--line); }
+.ov-num { font-size: 48rpx; font-weight: 300; font-variant-numeric: tabular-nums; }
+.ov-label { font-size: 20rpx; color: var(--muted); margin-top: 8rpx; }
+.dev-icon {
+  width: 60rpx; height: 60rpx; border-radius: 18rpx;
+  background: var(--card); display: flex; align-items: center; justify-content: center;
+  font-size: 30rpx; color: var(--accent); margin-right: 18rpx; flex-shrink: 0;
+}
+switch { transform: scale(0.85); transform-origin: right center; }
+.dev-actions {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  margin-top: 14rpx;
+  padding-top: 14rpx;
+  border-top: 2rpx solid var(--line);
+}
+.dev-btn {
+  padding: 10rpx 22rpx;
+  border-radius: 999rpx;
+  background: var(--card);
+  border: 2rpx solid var(--line);
+  font-size: 22rpx;
+  color: var(--field-ink);
+}
+.dev-btn.danger { color: #e5534b; border-color: rgba(229,83,75,0.35); }
+.dev-auto { margin-left: auto; display: flex; align-items: center; gap: 6rpx; }
+.dev-auto-label { font-size: 20rpx; color: var(--muted); }
+.dev-auto switch { transform: scale(0.7); transform-origin: right center; }
+.action-btn {
+  padding: 12rpx 24rpx;
+  border-radius: 999rpx;
+  background: var(--field-ink);
+  color: var(--field);
+  font-size: 22rpx;
+  font-weight: 600;
+}

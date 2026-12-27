@@ -1,0 +1,133 @@
+<view class="app {{fixedThemeClass}}">
+  <nav-bar id="navBar" class="nav-bar-host" title="P4-CAN" show-live="{{true}}" live-state="{{demo ? 'demo' : (connected ? 'on' : '')}}" bind:themechange="onThemeChange" bind:pickeropen="onPickerOpen" bind:pickerclose="onPickerClose" />
+
+  <view class="page-head">
+    <view class="page-title">连接设备</view>
+    <view class="page-sub">ESP32-P4 · 固件 v3.35.3 · Wi-Fi / 蓝牙</view>
+    <view class="page-sub">小程序 {{appVersion}}</view>
+  </view>
+
+  <view class="card">
+    <view class="status-hero">
+      <view class="status-led {{connected ? (demo ? 'led-demo' : 'led-on') : 'led-off'}}"></view>
+      <view class="row-left">
+        <view class="row-name">{{connected ? (demo ? '演示模式 · 已就绪' : (mode === 'ble' ? '蓝牙已连接' : '已连接设备')) : '未连接'}}</view>
+        <view class="row-desc">{{statusText}}</view>
+      </view>
+      <view class="badge {{connected ? 'badge-ok' : 'badge-mute'}}">{{connected ? 'ONLINE' : 'OFFLINE'}}</view>
+    </view>
+  </view>
+
+  <!-- 传输方式切换 -->
+  <view class="section-head"><text class="section-title">连接方式</text></view>
+  <view class="card card-tight">
+    <view class="mode-switch">
+      <view class="mode-item {{mode === 'wifi' ? 'mode-on' : ''}}" bindtap="switchToWifi">
+        <text class="mode-name">Wi-Fi</text>
+        <text class="mode-desc">功能完整</text>
+      </view>
+      <view class="mode-item {{mode === 'ble' ? 'mode-on' : ''}}" bindtap="switchToBle">
+        <text class="mode-name">蓝牙</text>
+        <text class="mode-desc">免切 Wi-Fi</text>
+      </view>
+    </view>
+  </view>
+
+  <!-- Wi-Fi 模式 -->
+  <block wx:if="{{mode === 'wifi'}}">
+    <view class="section-head"><text class="section-title">设备地址</text></view>
+    <view class="card">
+      <input
+        class="host-input"
+        type="text"
+        value="{{host}}"
+        placeholder="192.168.4.1"
+        placeholder-class="ph"
+        bindinput="onHostInput"
+        confirm-type="done"
+      />
+      <view class="presets">
+        <view class="preset" data-host="192.168.4.1" bindtap="usePreset">默认 AP · 192.168.4.1</view>
+        <view class="preset" data-host="192.168.4.2" bindtap="usePreset">192.168.4.2</view>
+      </view>
+      <view class="tip tip-info" wx:if="{{!wifiSsid && !wifiHint}}">设备以热点模式运行（192.168.4.1）。Android 可一键自动连接；iOS 请先到系统设置连接一次，之后会自动记住。</view>
+      <view class="tip tip-info" wx:if="{{wifiSsid}}">当前热点：{{wifiSsid}}{{wifiBusy ? ' · 连接中' : ''}}</view>
+      <view class="tip tip-warn" wx:if="{{wifiHint}}">{{wifiHint}}</view>
+      <view class="row row-noline">
+        <input class="input" style="flex:1" type="text" password value="{{wifiPass}}" placeholder="热点密码（默认 12345678）" bindinput="onWifiPassInput" />
+        <button class="btn btn-primary btn-sm" style="width:auto;min-height:52rpx;height:52rpx;line-height:52rpx;font-size:22rpx;padding:0 16rpx;margin:0;" bindtap="switchToWifi" disabled="{{wifiBusy}}">{{wifiBusy ? '连接中' : '连接热点'}}</button>
+      </view>
+      <button class="btn btn-primary" bindtap="saveHost">保存地址</button>
+    </view>
+  </block>
+
+  <!-- 蓝牙模式 -->
+  <block wx:if="{{mode === 'ble'}}">
+    <view class="section-head"><text class="section-title">蓝牙设备</text></view>
+    <view class="card">
+      <block wx:if="{{bleConnected}}">
+        <view class="row">
+          <view class="row-left">
+            <view class="row-name">{{bleName || 'P4-CAN'}}</view>
+            <view class="row-desc">GATT 控制通道已就绪</view>
+          </view>
+          <view class="badge badge-ok">已连接</view>
+        </view>
+        <button class="btn btn-ghost" bindtap="disconnectBle">断开连接</button>
+      </block>
+
+      <block wx:else>
+        <button class="btn btn-primary" bindtap="scanBle" disabled="{{bleScanning}}">
+          {{bleScanning ? '正在搜索…' : '搜索蓝牙设备'}}
+        </button>
+        <view class="tip tip-info">请确保蓝牙已开启、设备已上电。<text class="tip-strong">无需在手机系统蓝牙里配对</text>，直接在此连接即可；若已在系统里连过，请先「忽略此设备」。</view>
+
+        <block wx:if="{{bleDevices.length > 0}}">
+          <view class="section-sub">发现 {{bleDevices.length}} 个设备</view>
+          <view class="ble-list">
+            <view
+              class="ble-item"
+              wx:for="{{bleDevices}}"
+              wx:key="deviceId"
+              data-id="{{item.deviceId}}"
+              data-name="{{item.name}}"
+              bindtap="onBleDeviceTap"
+            >
+              <view class="row-left">
+                <view class="row-name">{{item.name}}</view>
+                <view class="row-desc">{{item.deviceId}}</view>
+              </view>
+              <view class="ble-rssi">{{item.RSSI}} dBm</view>
+            </view>
+          </view>
+        </block>
+        <view wx:elif="{{bleScanning}}" class="ble-empty">搜索中，请稍候…</view>
+        <view wx:elif="{{!bleScanning}}" class="ble-empty">未发现设备，点击上方按钮重新搜索</view>
+      </block>
+    </view>
+
+    <view class="card card-tight">
+      <view class="tip tip-warn">蓝牙已支持全部功能（与 Wi-Fi 一致），仅固件升级与文件下载需连接 Wi-Fi。</view>
+    </view>
+  </block>
+
+  <!-- 预览模式 -->
+  <view class="section-head"><text class="section-title">预览模式</text></view>
+  <view class="card card-tight">
+    <view class="row">
+      <view class="row-left">
+        <view class="row-name">使用演示数据</view>
+        <view class="row-desc">无需设备即可预览全部界面与功能交互</view>
+      </view>
+      <switch checked="{{demo}}" color="var(--accent)" bindchange="onDemoChange" />
+    </view>
+  </view>
+
+  <button class="btn btn-ghost test-btn" bindtap="testConnection" disabled="{{testing}}">
+    {{testing ? '正在测试…' : '测试连接'}}
+  </button>
+
+  <view class="footer">P4 智驾台 · EmptyCity · 适配固件 v3.35.3</view>
+</view>
+
+

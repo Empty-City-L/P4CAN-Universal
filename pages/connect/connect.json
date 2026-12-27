@@ -1,0 +1,6 @@
+{
+  "navigationBarTitleText": "连接设备",
+  "usingComponents": {
+    "nav-bar": "/components/nav-bar/index"
+  }
+}

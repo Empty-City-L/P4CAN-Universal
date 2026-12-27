@@ -1,0 +1,100 @@
+.mode-list { margin-bottom: 12rpx; }
+.mode-card {
+  display: flex;
+  align-items: center;
+  background: var(--glass-bg);
+  border: 2rpx solid var(--glass-border);
+  border-radius: 28rpx;
+  padding: 22rpx 24rpx;
+  margin-bottom: 14rpx;
+  box-shadow: inset 0 2rpx 0 var(--glass-highlight);
+  -webkit-backdrop-filter: blur(20rpx);
+  backdrop-filter: blur(20rpx);
+  transition: all 0.3s ease;
+}
+.mode-card.active {
+  background: linear-gradient(140deg, rgba(var(--accent-rgb), 0.9), rgba(var(--accent-rgb), 0.66));
+  border-color: rgba(255, 255, 255, 0.38);
+  color: #0b1a12;
+  box-shadow: inset 0 2rpx 0 rgba(255,255,255,0.45), 0 16rpx 40rpx -16rpx rgba(var(--accent-rgb), 0.45);
+  transform: translateX(4rpx);
+}
+.mode-badge {
+  width: 64rpx;
+  height: 64rpx;
+  border-radius: 20rpx;
+  background: var(--halo);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 30rpx;
+  font-weight: 800;
+  margin-right: 20rpx;
+  flex-shrink: 0;
+}
+.mode-card.active .mode-badge { background: rgba(0, 0, 0, 0.28); color: #fff; }
+.mode-card.active .mode-desc { opacity: 0.75; }
+.mode-info { flex: 1; }
+.mode-name { font-size: 27rpx; font-weight: 700; }
+.mode-desc { font-size: 20rpx; opacity: 0.65; margin-top: 6rpx; line-height: 1.4; }
+.mode-check { font-size: 32rpx; font-weight: 700; margin-left: 16rpx; }
+
+switch { transform: scale(0.85); transform-origin: right center; }
+
+.num-ctrl { display: flex; align-items: center; }
+.num-btn {
+  width: 56rpx;
+  height: 56rpx;
+  border-radius: 18rpx;
+  background: var(--card);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 32rpx;
+}
+.num-input {
+  width: 100rpx;
+  text-align: center;
+  font-size: 28rpx;
+  font-weight: 600;
+  color: var(--field-ink);
+  font-variant-numeric: tabular-nums;
+}
+.action-btn {
+  padding: 14rpx 28rpx;
+  border-radius: 999rpx;
+  background: var(--field-ink);
+  color: var(--field);
+  font-size: 24rpx;
+  font-weight: 600;
+}
+/* 按住遥控：按住时高亮，松手立刻回弹 */
+.hold-btn {
+  padding: 14rpx 30rpx;
+  border-radius: 999rpx;
+  background: var(--card);
+  border: 1rpx solid var(--field-ink);
+  color: var(--field-ink);
+  font-size: 24rpx;
+  font-weight: 600;
+  transition: transform .08s ease, background .08s ease;
+}
+.hold-btn.active {
+  background: var(--field-ink);
+  color: var(--field);
+  transform: scale(0.96);
+}
+/* 折叠分组 / 二级入口 / 文本框 */
+.fold-head { display: flex; align-items: center; justify-content: space-between; }
+.fold-arrow { font-size: 22rpx; color: var(--muted); padding: 0 4rpx; }
+.link-row { }
+.chev { font-size: 32rpx; color: var(--muted); opacity: 0.7; }
+.text-input {
+  flex: 1;
+  max-width: 300rpx;
+  text-align: right;
+  font-size: 26rpx;
+  color: var(--field-ink);
+  padding: 8rpx 0;
+}
+.ph { color: var(--muted); opacity: 0.6; }

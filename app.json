@@ -1,0 +1,50 @@
+{
+  "pages": [
+    "pages/home/home",
+    "pages/settings/settings",
+    "pages/devices/devices",
+    "pages/connect/connect",
+    "pages/detail/detail",
+    "pages/license/license"
+  ],
+  "window": {
+    "navigationStyle": "custom",
+    "navigationBarTitleText": "P4CAN",
+    "navigationBarBackgroundColor": "#1d1d21",
+    "navigationBarTextStyle": "white",
+    "backgroundColor": "#1d1d21",
+    "backgroundTextStyle": "light"
+  },
+  "tabBar": {
+    "custom": true,
+    "color": "#96969f",
+    "selectedColor": "#f3f3f6",
+    "backgroundColor": "#1d1d21",
+    "list": [
+      {
+        "pagePath": "pages/home/home",
+        "text": "主屏"
+      },
+      {
+        "pagePath": "pages/settings/settings",
+        "text": "设置"
+      },
+      {
+        "pagePath": "pages/devices/devices",
+        "text": "设备"
+      },
+      {
+        "pagePath": "pages/connect/connect",
+        "text": "连接"
+      }
+    ]
+  },
+  "style": "v2",
+  "sitemapLocation": "sitemap.json",
+  "lazyCodeLoading": "requiredComponents",
+  "permission": {
+    "scope.userLocation": {
+      "desc": "安卓连接设备Wi-Fi热点所需，不获取位置"
+    }
+  }
+}

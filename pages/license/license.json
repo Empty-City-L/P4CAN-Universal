@@ -1,0 +1,6 @@
+{
+  "navigationBarTitleText": "设备激活",
+  "usingComponents": {
+    "nav-bar": "/components/nav-bar/index"
+  }
+}

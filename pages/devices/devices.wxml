@@ -1,0 +1,99 @@
+<view class="app {{fixedThemeClass}}">
+  <nav-bar id="navBar" class="nav-bar-host" title="Devices" show-live="{{true}}" live-state="{{demo ? 'demo' : (connected ? 'on' : '')}}" bind:themechange="onThemeChange" bind:pickeropen="onPickerOpen" bind:pickerclose="onPickerClose" />
+
+  <view class="page-head">
+    <view class="page-title">S3XY 按键</view>
+    <view class="page-sub">直接配对到 P4-CAN 的蓝牙按键设备</view>
+  </view>
+
+  <view class="card">
+    <view class="overview">
+      <view class="ov-item">
+        <view class="ov-num">{{s3.count}}</view>
+        <view class="ov-label">已连接</view>
+      </view>
+      <view class="ov-item">
+        <view class="ov-num">{{s3.paired}}</view>
+        <view class="ov-label">已配对</view>
+      </view>
+      <view class="ov-item">
+        <view class="ov-num">{{s3.btEnabled ? 'ON' : 'OFF'}}</view>
+        <view class="ov-label">蓝牙</view>
+      </view>
+    </view>
+  </view>
+
+  <view class="section-head">
+    <text class="section-title">全局设置</text>
+  </view>
+  <view class="card card-tight">
+    <view class="row">
+      <view class="row-left">
+        <view class="row-name">蓝牙总开关</view>
+        <view class="row-desc">关闭后 S3XY 主机与 BLE 从机通道同时消失（手机也将无法蓝牙连接）</view>
+      </view>
+      <switch checked="{{s3.btEnabled}}" color="var(--accent)" bindchange="onFeatureSwitch" disabled="{{busy === 'feature'}}" />
+    </view>
+    <view class="row">
+      <view class="row-left">
+        <view class="row-name">自动连接</view>
+        <view class="row-desc">启动时自动重连已配对按键</view>
+      </view>
+      <switch checked="{{s3.autoConnect}}" color="var(--accent)" bindchange="onAutoSwitch" />
+    </view>
+    <view class="row link-row" bindtap="openWireless">
+      <view class="row-left">
+        <view class="row-name">无线连接设置</view>
+        <view class="row-desc">Wi-Fi 名称 / 密码 · 重置蓝牙数据</view>
+      </view>
+      <text class="chev">›</text>
+    </view>
+  </view>
+
+  <view class="section-head">
+    <text class="section-title">已配对按键</text>
+    <text class="section-hint" bindtap="addButton">+ 添加</text>
+  </view>
+  <view class="card" wx:for="{{devices}}" wx:key="id">
+    <view class="row">
+      <view class="dev-icon">⌘</view>
+      <view class="row-left">
+        <view class="row-name">{{item.name}}</view>
+        <view class="row-desc">{{item.address}} · {{item.connected ? '已连接' : '未连接'}}{{item.rssi !== undefined ? ' · ' + item.rssi + ' dBm' : ''}}</view>
+        <view class="row-desc" wx:if="{{item.single || item.double || item.long}}">单击 {{item.single || '—'}} · 双击 {{item.double || '—'}} · 长按 {{item.long || '—'}}</view>
+        <view class="row-desc" wx:if="{{item.err}}">{{item.err}}</view>
+      </view>
+      <view class="badge {{item.connected ? 'badge-ok' : 'badge-mute'}}">{{item.connected ? 'ONLINE' : 'OFF'}}</view>
+    </view>
+    <view class="dev-actions">
+      <view class="dev-btn" wx:if="{{!item.connected}}" data-id="{{item.id}}" data-action="connect" bindtap="onDeviceAction">连接</view>
+      <view class="dev-btn" wx:if="{{item.connected}}" data-id="{{item.id}}" data-action="disconnect" bindtap="onDeviceAction">断开</view>
+      <view class="dev-btn" wx:if="{{item.connected}}" data-id="{{item.id}}" data-action="handshake" bindtap="onDeviceAction">握手</view>
+      <view class="dev-btn danger" data-id="{{item.id}}" data-action="forget" bindtap="onDeviceAction">移除</view>
+      <view class="dev-auto">
+        <text class="dev-auto-label">自动</text>
+        <switch checked="{{item.autoConnect}}" color="var(--accent)" data-id="{{item.id}}" bindchange="onDeviceAuto" />
+      </view>
+    </view>
+  </view>
+  <view class="state-box" wx:if="{{devices.length === 0}}">
+    <view class="state-icon">⌘</view>
+    <view class="state-text">暂无配对按键</view>
+    <view class="state-sub">点击「+ 添加」扫描并配对 S3XY 按钮{{s3.btEnabled ? '' : '（需先打开蓝牙总开关）'}}</view>
+  </view>
+
+  <block wx:if="{{scanResults.length > 0}}">
+    <view class="section-head"><text class="section-title">扫描结果</text></view>
+    <view class="card" wx:for="{{scanResults}}" wx:key="address">
+      <view class="row">
+        <view class="row-left">
+          <view class="row-name">{{item.name}}</view>
+          <view class="row-desc">{{item.address}} · {{item.rssi}} dBm{{item.registered ? ' · 已注册' : ''}}</view>
+        </view>
+        <view class="action-btn" wx:if="{{!item.registered}}" data-address="{{item.address}}" bindtap="onPair">配对</view>
+      </view>
+    </view>
+  </block>
+  <view class="tip tip-warn" wx:if="{{scanError}}">{{scanError}}</view>
+  <view class="tip tip-info">扫描结果为固件当前发现列表；若为空请让按键进入配对模式后重试。</view>
+</view>

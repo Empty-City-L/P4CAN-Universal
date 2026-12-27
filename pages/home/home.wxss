@@ -1,0 +1,2 @@
+/* 主屏复用全局设计系统，仅补充微调 */
+.quick-icon { color: inherit; }

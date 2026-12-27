@@ -1,0 +1,40 @@
+<view class="app {{fixedThemeClass}}">
+  <nav-bar id="navBar" class="nav-bar-host" title="Settings" show-live="{{true}}" live-state="{{demo ? 'demo' : (connected ? 'on' : '')}}" bind:themechange="onThemeChange" bind:pickeropen="onPickerOpen" bind:pickerclose="onPickerClose" />
+
+  <view class="page-head" wx:if="{{connected}}">
+    <view class="page-title">功能设置</view>
+    <view class="page-sub">{{profileName}} · 固件 {{fwVersion}} · {{itemCount}} 个功能模块</view>
+  </view>
+
+  <view class="card card-tight" bindtap="openLicense">
+    <view class="row">
+      <view class="set-icon">🔑</view>
+      <view class="row-left">
+        <view class="row-name">设备激活</view>
+        <view class="row-desc {{licenseWarn ? 'lic-warn' : ''}}">{{licenseText}}</view>
+      </view>
+      <view class="row-arrow">›</view>
+    </view>
+  </view>
+
+  <block wx:for="{{groups}}" wx:key="title">
+    <view class="section-head"><text class="section-title">{{item.title}}</text></view>
+    <view class="card card-tight">
+      <view
+        class="row"
+        wx:for="{{item.items}}"
+        wx:for-item="it"
+        wx:key="panel"
+        data-panel="{{it.panel}}"
+        bindtap="openPanel"
+      >
+        <view class="set-icon">{{it.icon}}</view>
+        <view class="row-left">
+          <view class="row-name">{{it.name}}</view>
+          <view class="row-desc" wx:if="{{it.desc}}">{{it.desc}}</view>
+        </view>
+        <view class="row-arrow">›</view>
+      </view>
+    </view>
+  </block>
+</view>
