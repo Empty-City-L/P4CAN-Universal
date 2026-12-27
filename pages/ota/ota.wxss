@@ -1,0 +1,12 @@
+.action-btn {
+  padding: 14rpx 30rpx; border-radius: 999rpx;
+  background: rgba(var(--accent-rgb), 0.16);
+  border: 2rpx solid rgba(var(--accent-rgb), 0.32);
+  color: var(--accent); font-size: 23rpx; font-weight: 600;
+}
+.progress-wrap {
+  height: 14rpx; border-radius: 999rpx; overflow: hidden;
+  background: var(--card); border: 2rpx solid var(--line);
+  margin: 20rpx 0 8rpx;
+}
+.progress-bar { height: 100%; background: var(--accent); transition: width .2s ease; }

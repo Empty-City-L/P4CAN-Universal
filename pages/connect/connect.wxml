@@ -1,0 +1,95 @@
+<view class="app {{fixedThemeClass}}">
+  <nav-bar id="navBar" class="nav-bar-host" title="P4-CAN" show-live="{{true}}" live-state="{{demo ? 'demo' : (connected ? 'on' : '')}}" bind:themechange="onThemeChange" bind:pickeropen="onPickerOpen" bind:pickerclose="onPickerClose" />
+
+  <view class="page-head">
+    <view class="page-title">连接设备</view>
+    <view class="page-sub">ESP32-P4 · 固件 v3.29.3 · 仅 Wi-Fi</view>
+    <view class="page-sub">小程序 {{appVersion}}</view>
+  </view>
+
+  <view class="card">
+    <view class="status-hero">
+      <view class="status-led {{connected ? (demo ? 'led-demo' : 'led-on') : 'led-off'}}"></view>
+      <view class="row-left">
+        <view class="row-name">{{connected ? (demo ? '演示模式 · 已就绪' : '已连接设备') : '未连接'}}</view>
+        <view class="row-desc">{{statusText}}</view>
+      </view>
+      <view class="badge {{connected ? 'badge-ok' : 'badge-mute'}}">{{connected ? 'ONLINE' : 'OFFLINE'}}</view>
+    </view>
+  </view>
+
+  <!-- 自动连接 -->
+  <view class="section-head"><text class="section-title">自动连接</text></view>
+  <view class="card">
+    <view class="row row-noline">
+      <view class="row-left">
+        <view class="row-name">{{autoOk ? '已连上设备热点' : '一键连接设备热点'}}</view>
+        <view class="row-desc">{{autoOk ? (autoSsid || 'P4-CAN-XXXX') : '启动时已自动尝试；这里可手动重试'}}</view>
+      </view>
+      <view class="badge {{autoOk ? 'badge-ok' : 'badge-mute'}}">{{autoOk ? 'CONNECTED' : 'IDLE'}}</view>
+    </view>
+    <button class="btn btn-primary" bindtap="autoConnect" disabled="{{autoBusy}}">
+      {{autoBusy ? '正在连接…' : '自动连接设备热点'}}
+    </button>
+    <view class="tip tip-warn" wx:if="{{autoHint}}">{{autoHint}}</view>
+    <view class="tip tip-info" wx:if="{{isIOS}}">iOS 不支持小程序直接连 Wi-Fi。请到「设置 → 无线局域网」手动连一次 {{manualSsid || 'P4-CAN-XXXX'}}，之后系统会自动加入。</view>
+    <button class="btn btn-ghost" wx:if="{{isIOS}}" bindtap="openSystemSetting">查看连接步骤</button>
+    <view class="tip tip-info" wx:if="{{isAndroid}}">安卓需要一次「位置」授权（微信/系统规定：读取 Wi-Fi 列表算位置能力，本程序不采集任何位置数据）。</view>
+  </view>
+
+  <!-- 手动连接 -->
+  <view class="section-head"><text class="section-title">手动指定热点</text></view>
+  <view class="card">
+    <view class="row">
+      <view class="row-left"><view class="row-name">热点名称</view></view>
+      <input class="input" style="flex:1;text-align:right" type="text" value="{{manualSsid}}" placeholder="P4-CAN-XXXX" placeholder-class="ph" bindinput="onManualSsid" />
+    </view>
+    <view class="row">
+      <view class="row-left"><view class="row-name">热点密码</view></view>
+      <input wx:if="{{!showPass}}" class="input" style="flex:1;text-align:right" type="text" password value="{{manualPass}}" placeholder="默认 12345678" placeholder-class="ph" bindinput="onManualPass" />
+      <input wx:else class="input" style="flex:1;text-align:right" type="text" value="{{manualPass}}" placeholder="默认 12345678" placeholder-class="ph" bindinput="onManualPass" />
+    </view>
+    <view class="row row-noline">
+      <view class="btn btn-ghost" style="flex:1;margin-right:8rpx" bindtap="toggleShowPass">{{showPass ? '隐藏密码' : '显示密码'}}</view>
+      <view class="btn btn-ghost" style="flex:1;margin-left:8rpx" bindtap="captureCurrent">读取当前热点</view>
+    </view>
+    <button class="btn btn-primary" bindtap="manualConnect" disabled="{{autoBusy}}">用这个热点连接</button>
+  </view>
+
+  <!-- 设备地址 -->
+  <view class="section-head"><text class="section-title">设备地址</text></view>
+  <view class="card">
+    <input
+      class="host-input"
+      type="text"
+      value="{{host}}"
+      placeholder="192.168.4.1"
+      placeholder-class="ph"
+      bindinput="onHostInput"
+      confirm-type="done"
+    />
+    <view class="presets">
+      <view class="preset" data-host="192.168.4.1" bindtap="usePreset">默认 AP · 192.168.4.1</view>
+    </view>
+    <view class="tip tip-info">设备热点固定 192.168.4.1（固件 p4NetworkStartAp 写死 softAPConfig）。只有开中继时上游 IP 才是别的。</view>
+    <button class="btn btn-primary" bindtap="saveHost">保存地址</button>
+  </view>
+
+  <!-- 演示模式 -->
+  <view class="section-head"><text class="section-title">预览模式</text></view>
+  <view class="card card-tight">
+    <view class="row">
+      <view class="row-left">
+        <view class="row-name">使用演示数据</view>
+        <view class="row-desc">无需设备即可预览界面与交互</view>
+      </view>
+      <switch checked="{{demo}}" color="var(--accent)" bindchange="onDemoChange" />
+    </view>
+  </view>
+
+  <button class="btn btn-ghost test-btn" bindtap="testConnection" disabled="{{testing}}">
+    {{testing ? '正在测试…' : '测试连接'}}
+  </button>
+
+  <view class="footer">P4 智驾台 · EmptyCity · 适配固件 v3.29.3</view>
+</view>

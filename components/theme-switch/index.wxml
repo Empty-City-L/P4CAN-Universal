@@ -1,0 +1,41 @@
+<!-- 顶部风格切换按钮 -->
+<view class="ts-trigger" bindtap="open">
+  <view class="ts-orb">
+    <view class="ts-orb-dot" style="background:{{current.c1}}"></view>
+    <view class="ts-orb-dot ts-orb-dot-2" style="background:{{current.c2}}"></view>
+    <view class="ts-orb-dot ts-orb-dot-3" style="background:{{current.c3}}"></view>
+  </view>
+</view>
+
+<!-- 风格选择弹层 -->
+<view class="ts-mask {{visible ? 'show' : ''}}" wx:if="{{visible}}" bindtap="close"></view>
+<view class="ts-sheet {{visible ? 'show' : ''}}" wx:if="{{visible}}">
+  <view class="ts-handle"></view>
+  <view class="ts-head">
+    <view>
+      <view class="ts-title">界面风格</view>
+      <view class="ts-subtitle">选择配色，顶栏与背景同步切换</view>
+    </view>
+    <view class="ts-close" bindtap="close">✕</view>
+  </view>
+  <view class="ts-list">
+    <view
+      class="ts-item {{themeId === item.id ? 'active' : ''}}"
+      wx:for="{{themes}}"
+      wx:key="id"
+      data-id="{{item.id}}"
+      bindtap="pick"
+    >
+      <view class="ts-swatches">
+        <view class="ts-dot" style="background:{{item.c1}}"></view>
+        <view class="ts-dot" style="background:{{item.c2}}"></view>
+        <view class="ts-dot" style="background:{{item.c3}}"></view>
+      </view>
+      <view class="ts-item-info">
+        <view class="ts-item-name">{{item.name}}</view>
+        <view class="ts-item-sub">{{item.sub}}</view>
+      </view>
+      <view class="ts-check" wx:if="{{themeId === item.id}}">✓</view>
+    </view>
+  </view>
+</view>

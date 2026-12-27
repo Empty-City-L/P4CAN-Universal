@@ -1,0 +1,141 @@
+<view class="app {{fixedThemeClass}}">
+  <nav-bar id="navBar" class="nav-bar-host" title="Settings" show-live="{{true}}" live-state="{{demo ? 'demo' : (connected ? 'on' : '')}}" bind:themechange="onThemeChange" bind:pickeropen="onPickerOpen" bind:pickerclose="onPickerClose" />
+
+  <view class="page-head" wx:if="{{connected}}">
+    <view class="page-title">功能设置</view>
+    <view class="page-sub">{{profileName}}{{topologyName ? ' · ' + topologyName : ''}} · 固件 {{fwVersion}}</view>
+    <view class="page-sub">{{itemCount}} 个功能模块</view>
+  </view>
+
+  <view class="tip tip-warn" wx:if="{{setupMode}}">设备处于建档模式（未选车型），CAN 功能全部暂停。请先用浏览器打开设备网页完成建档。</view>
+
+  <!-- 设置页内联开关 -->
+  <block wx:if="{{connected}}">
+    <view class="section-head"><text class="section-title">快速开关</text></view>
+    <view class="card card-tight">
+      <view class="row">
+        <view class="row-left">
+          <view class="row-name">S3XY 蓝牙</view>
+          <view class="row-desc">关闭后 S3XY 主机与 BLE 从机通道同时消失</view>
+        </view>
+        <switch checked="{{features.s3xy}}" color="var(--accent)" bindchange="onS3xy" disabled="{{busy === 's3xy'}}" />
+      </view>
+      <view class="row">
+        <view class="row-left">
+          <view class="row-name">LAB 菜单</view>
+          <view class="row-desc">显示实验性控制与抓包工具</view>
+        </view>
+        <switch checked="{{features.lab}}" color="var(--accent)" bindchange="onLab" disabled="{{busy === 'lab'}}" />
+      </view>
+      <view class="row">
+        <view class="row-left">
+          <view class="row-name">ISA 提示音抑制</view>
+          <view class="row-desc">{{isa.supported ? (isa.active ? '生效中' : '已启用未生效') : '当前车型不支持'}}</view>
+        </view>
+        <switch checked="{{isa.enabled}}" color="var(--accent)" bindchange="onIsa" disabled="{{!isa.supported}}" />
+      </view>
+      <view class="row">
+        <view class="row-left">
+          <view class="row-name">禁用驾驶员监控</view>
+          <view class="row-desc">{{dms.supported ? (dms.active ? '生效中' : '已启用未生效') : '当前车型不支持'}}</view>
+        </view>
+        <switch checked="{{dms.enabled}}" color="var(--accent)" bindchange="onDms" disabled="{{!dms.supported}}" />
+      </view>
+      <view class="row row-noline">
+        <view class="row-left">
+          <view class="row-name">车门按键取消变道</view>
+          <view class="row-desc">开门时自动取消已打的转向灯</view>
+        </view>
+        <switch checked="{{features.doorCancel}}" color="var(--accent)" bindchange="onDoorCancel" disabled="{{busy === 'door'}}" />
+      </view>
+    </view>
+  </block>
+
+  <!-- 面板入口 -->
+  <block wx:for="{{groups}}" wx:key="title">
+    <view class="section-head"><text class="section-title">{{item.title}}</text></view>
+    <view class="card card-tight">
+      <view
+        class="row"
+        wx:for="{{item.items}}"
+        wx:for-item="it"
+        wx:key="panel"
+        data-panel="{{it.panel}}"
+        bindtap="openPanel"
+      >
+        <view class="set-icon">{{it.icon}}</view>
+        <view class="row-left">
+          <view class="row-name">{{it.name}}</view>
+          <view class="row-desc" wx:if="{{it.desc}}">{{it.desc}}</view>
+        </view>
+        <view class="row-arrow">›</view>
+      </view>
+    </view>
+  </block>
+
+  <!-- 危险区 -->
+  <view class="section-head"><text class="section-title">危险操作</text></view>
+  <view class="card card-tight">
+    <view class="row">
+      <view class="row-left">
+        <view class="row-name">Banned Car 恢复入口</view>
+        <view class="row-desc">仅用于已被封禁车辆</view>
+      </view>
+      <switch checked="{{features.banned}}" color="var(--danger)" bindchange="onBanned" disabled="{{busy === 'banned'}}" />
+    </view>
+    <view class="row">
+      <view class="row-left">
+        <view class="row-name" style="color:var(--danger)">TLSSC Restore</view>
+        <view class="row-desc">可能触发封禁，谨慎使用</view>
+      </view>
+      <switch checked="{{features.tlsscRestore}}" color="var(--danger)" bindchange="onTlsscRestore" disabled="{{busy === 'restore' || busy === 'banned' || !features.banned}}" />
+    </view>
+  </view>
+
+  <!-- 系统 -->
+  <view class="section-head"><text class="section-title">系统</text></view>
+  <view class="card card-tight">
+    <view class="row" bindtap="openOta">
+      <view class="row-left">
+        <view class="row-name">固件升级 (OTA)</view>
+        <view class="row-desc">上传 .bin 文件并重启</view>
+      </view>
+      <view class="row-arrow">›</view>
+    </view>
+    <view class="row" bindtap="openWebUi">
+      <view class="row-left">
+        <view class="row-name">打开网页版</view>
+        <view class="row-desc">复制设备地址，浏览器打开可获完整功能</view>
+      </view>
+      <view class="row-arrow">›</view>
+    </view>
+    <view class="row" bindtap="reboot">
+      <view class="row-left">
+        <view class="row-name">重启设备</view>
+        <view class="row-desc">Wi-Fi 会断开约 10 秒</view>
+      </view>
+      <view class="row-arrow">›</view>
+    </view>
+    <view class="row" bindtap="resetSettings">
+      <view class="row-left">
+        <view class="row-name">重置功能设置</view>
+        <view class="row-desc">保留车辆档案 / Wi-Fi / S3XY</view>
+      </view>
+      <view class="row-arrow">›</view>
+    </view>
+    <view class="row" bindtap="resetNvsKeepBle">
+      <view class="row-left">
+        <view class="row-name">重置 NVS · 保留 S3XY</view>
+        <view class="row-desc">清除档案与 Wi-Fi，保留蓝牙数据</view>
+      </view>
+      <view class="row-arrow">›</view>
+    </view>
+    <view class="row row-noline" bindtap="factoryReset">
+      <view class="row-left">
+        <view class="row-name" style="color:var(--danger)">恢复出厂设置</view>
+        <view class="row-desc">擦除全部 NVS，含 Wi-Fi 与配对按键</view>
+      </view>
+      <view class="row-arrow">›</view>
+    </view>
+  </view>
+</view>

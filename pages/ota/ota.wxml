@@ -1,0 +1,51 @@
+<view class="app {{fixedThemeClass}}">
+  <nav-bar class="nav-bar-host" title="固件升级" show-back="{{true}}" float="{{false}}" bind:themechange="onThemeChange" />
+
+  <view class="page-head">
+    <view class="page-title">固件升级</view>
+    <view class="page-sub">当前版本 {{fwVersion}}</view>
+  </view>
+
+  <view class="card">
+    <view class="row">
+      <view class="row-left"><view class="row-name">OTA 状态</view></view>
+      <view class="badge {{status.inProgress ? 'badge-busy' : 'badge-mute'}}">{{status.inProgress ? '进行中' : '空闲'}}</view>
+    </view>
+    <view class="row">
+      <view class="row-left"><view class="row-name">阶段</view></view>
+      <view class="row-val mono">{{status.stage || 'idle'}}</view>
+    </view>
+    <view class="row">
+      <view class="row-left"><view class="row-name">尝试次数</view></view>
+      <view class="row-val mono">{{status.attempt}}</view>
+    </view>
+    <view class="row row-noline">
+      <view class="row-left"><view class="row-name">已收字节</view></view>
+      <view class="row-val mono">{{status.receivedBytes}} / {{status.totalBytes}}</view>
+    </view>
+    <view class="tip tip-warn" wx:if="{{status.error}}">{{status.error}}</view>
+  </view>
+
+  <view class="section-head"><text class="section-title">选择固件</text></view>
+  <view class="card">
+    <view class="row row-noline">
+      <view class="row-left">
+        <view class="row-name">{{chosenName || '未选择文件'}}</view>
+        <view class="row-desc">{{chosenSize || '从微信聊天记录里选择一个 .bin 文件'}}</view>
+      </view>
+      <view class="action-btn" bindtap="chooseFile">选择</view>
+    </view>
+
+    <view class="progress-wrap" wx:if="{{uploading}}">
+      <view class="progress-bar" style="width:{{progress}}%"></view>
+    </view>
+    <view class="tip {{failed ? 'tip-warn' : 'tip-info'}}" wx:if="{{message}}">{{message}}</view>
+
+    <button class="btn btn-primary" bindtap="upload" disabled="{{uploading || !chosenName}}">
+      {{uploading ? '上传中…' : '上传并刷写'}}
+    </button>
+  </view>
+
+  <view class="tip tip-warn">刷写过程中请不要断电、不要切走 Wi-Fi。若刷写失败且 OTA 已经开始，CAN 会保持停止状态，重启设备即可恢复。</view>
+  <view class="tip tip-info">固件较大时（>1 MB）微信 uploadFile 可能超时，建议用手机浏览器打开设备网页上传。</view>
+</view>

@@ -1,0 +1,15 @@
+<view class="dock {{light ? 'light' : ''}} {{hidden ? 'dock-hidden' : ''}}">
+  <!-- 液态玻璃高光层：模拟 iOS 26 Liquid Glass 的边缘折射 -->
+  <view class="dock-sheen"></view>
+  <view
+    class="dock-item {{selected === index ? 'active' : ''}}"
+    wx:for="{{list}}"
+    wx:key="pagePath"
+    data-path="{{item.pagePath}}"
+    data-index="{{index}}"
+    bindtap="onTap"
+  >
+    <text class="dock-icon">{{item.icon}}</text>
+    <text class="dock-text">{{item.text}}</text>
+  </view>
+</view>

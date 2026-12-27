@@ -1,0 +1,8 @@
+.set-icon {
+  width: 56rpx;
+  font-size: 32rpx;
+  color: var(--accent);
+  flex: 0 0 auto;
+  text-align: left;
+}
+.row-arrow { color: var(--muted); font-size: 32rpx; margin-left: 12rpx; }

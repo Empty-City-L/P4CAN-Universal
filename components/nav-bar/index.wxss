@@ -1,0 +1,54 @@
+.navbar {
+  position: relative;
+  z-index: 50;
+  /* 背景继承页面主题：用透明，靠 .app 背景透出 */
+}
+.navbar-status { width: 100%; }
+.navbar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-left: 24rpx;
+}
+/* 悬浮层：绝对定位，不占据文档流高度，让页面内容直接顶到状态栏下方 */
+.navbar-float {
+  position: absolute;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+}
+.navbar-float .navbar-right,
+.navbar-float .navbar-left {
+  pointer-events: auto;
+}
+.navbar-left {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.navbar-logo {
+  font-size: 34rpx;
+  font-weight: 800;
+  letter-spacing: -1rpx;
+  color: var(--field-ink);
+  text-shadow: 0 2rpx 20rpx rgba(var(--accent-rgb), 0.3);
+}
+.navbar-back {
+  width: 56rpx;
+  font-size: 48rpx;
+  line-height: 1;
+  color: var(--field-ink);
+  font-weight: 300;
+}
+.navbar-title-back {
+  font-size: 30rpx;
+  font-weight: 600;
+  color: var(--field-ink);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.navbar-right {
+  display: flex;
+  align-items: center;
+}

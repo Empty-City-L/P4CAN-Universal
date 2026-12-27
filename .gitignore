@@ -1,0 +1,15 @@
+# 微信开发者工具本地私有配置
+project.private.config.json
+.workbuddy/
+
+# 系统
+.DS_Store
+Thumbs.db
+
+# 构建产物
+build/
+Final-Build/
+*.bin
+*.elf
+*.map
+node_modules/

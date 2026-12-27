@@ -1,0 +1,15 @@
+<!-- 自定义导航栏：float=true 时仅占状态栏高度，右上角控件悬浮不挤占内容区 -->
+<view class="navbar" style="height:{{float ? statusBarHeight : 'auto'}}px">
+  <view class="navbar-status" style="height:{{statusBarHeight}}px"></view>
+  <view class="navbar-row {{float ? 'navbar-float' : ''}}" style="top:{{statusBarHeight}}px;height:{{navHeight}}px">
+    <view class="navbar-left">
+      <block wx:if="{{showBack}}">
+        <view class="navbar-back" bindtap="onBack">‹</view>
+        <text class="navbar-title-back">{{title}}</text>
+      </block>
+    </view>
+    <view class="navbar-right" style="margin-right:{{capsuleRight}}px">
+      <theme-switch id="themeSwitch" bind:change="onThemeChange" bind:open="onPickerOpen" bind:close="onPickerClose" />
+    </view>
+  </view>
+</view>

@@ -1,0 +1,94 @@
+<view class="app {{themeClass}} {{fixedThemeClass}}">
+  <nav-bar class="nav-bar-host" id="navBar" title="P4-CAN" show-live="{{true}}" live-state="{{demo ? 'demo' : (connected ? 'on' : '')}}" bind:themechange="onThemeChange" bind:pickeropen="onPickerOpen" bind:pickerclose="onPickerClose" />
+
+  <!-- 未连接 -->
+  <view class="state-box" wx:if="{{!connected && !loading}}">
+    <view class="state-icon">◎</view>
+    <view class="state-text">等待连接 P4-CAN</view>
+    <view class="state-sub">{{wifiHint || '请确认手机已连上设备热点 P4-CAN-XXXX'}}</view>
+    <view class="state-sub">连不上时到「连接」页点一次「自动连接」</view>
+    <button class="btn btn-primary state-btn" bindtap="goConnect">前往连接</button>
+  </view>
+
+  <block wx:else>
+    <!-- AP 状态大字 -->
+    <view class="hero">
+      <view class="mode-row">
+        <view class="ap-dot"></view>
+        <text>{{ap.label}}</text>
+      </view>
+      <view class="mode">{{ap.word}}</view>
+      <view class="mode-sub">{{ap.sub}}</view>
+    </view>
+
+    <!-- 4 宫格指标 -->
+    <view class="metrics">
+      <view class="metric">
+        <view class="metric-v">{{metrics.torque}}</view>
+        <view class="metric-k">方向盘扭矩 Nm</view>
+      </view>
+      <view class="metric">
+        <view class="metric-v">{{metrics.s3xy}}</view>
+        <view class="metric-k">S3XY 按键</view>
+      </view>
+      <view class="metric">
+        <view class="metric-v">{{metrics.blinker}}</view>
+        <view class="metric-k">转向灯</view>
+      </view>
+      <view class="metric">
+        <view class="metric-v">{{metrics.nag}}</view>
+        <view class="metric-k">NAG</view>
+      </view>
+    </view>
+
+    <!-- 快捷开关磁贴 -->
+    <view class="section-head"><text class="section-title">快捷开关</text></view>
+    <view class="quick-grid">
+      <view
+        class="quick {{item.on ? 'on' : ''}}"
+        wx:for="{{quick}}"
+        wx:key="key"
+        data-key="{{item.key}}"
+        bindtap="onQuickTap"
+      >
+        <text class="quick-icon">{{item.icon}}</text>
+        <view>
+          <view class="quick-name">{{item.label}}</view>
+          <view class="quick-state">{{item.on ? item.stateOn : item.stateOff}}</view>
+        </view>
+      </view>
+    </view>
+
+    <!-- R79 注入状态 -->
+    <view class="section-head"><text class="section-title">注入状态</text></view>
+    <view class="card">
+      <view class="row">
+        <view class="row-left">
+          <view class="row-name">R79 Injection</view>
+          <view class="row-desc">{{r79.reason}}</view>
+        </view>
+        <view class="badge {{r79.active ? 'badge-ok' : 'badge-mute'}}">{{r79.state}}</view>
+      </view>
+      <view class="row">
+        <view class="row-left"><view class="row-name">TX 成功 / 失败</view></view>
+        <view class="row-val mono">{{r79.txOk}} / {{r79.txFail}}</view>
+      </view>
+      <view class="row">
+        <view class="row-left"><view class="row-name">上次发送</view></view>
+        <view class="row-val mono">{{r79.lastAge}}</view>
+      </view>
+    </view>
+
+    <!-- CAN 总线状态 -->
+    <view class="section-head"><text class="section-title">CAN 总线</text></view>
+    <view class="card" wx:for="{{cans}}" wx:key="name">
+      <view class="row">
+        <view class="row-left">
+          <view class="row-name">{{item.name}} <text style="opacity:.55;font-weight:400">· {{item.role}}</text></view>
+          <view class="row-desc">{{item.desc}}</view>
+        </view>
+        <view class="badge {{item.live ? 'badge-ok' : 'badge-mute'}}">{{item.status}}</view>
+      </view>
+    </view>
+  </block>
+</view>
