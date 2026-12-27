@@ -1,0 +1,14 @@
+_build/
+_out/
+_work/
+build/
+build_variants/
+Final-Build/
+build_test/
+*.bin
+*.elf
+*.map
+*.raw
+*.log
+__pycache__/
+*.pyc
