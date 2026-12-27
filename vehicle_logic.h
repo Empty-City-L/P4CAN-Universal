@@ -1134,6 +1134,8 @@ static volatile uint32_t uiAutoLaneChangeLastTxMs = 0;
 static portMUX_TYPE countryOverrideMux = portMUX_INITIALIZER_UNLOCKED;
 static volatile uint8_t countryOverrideMode = COUNTRY_OVERRIDE_STOCK_PURE;
 static volatile uint8_t countryOverrideMapMode = MAP_REGION_STOCK_PURE;
+// 0x7FF mux 2 GTW_autopilot: 0 = leave stock alone, 1..4 = DBC value to force.
+static volatile uint8_t autopilotConfigMode = AUTOPILOT_CFG_OFF_PURE;
 static volatile uint32_t countryOverrideRx238 = 0;
 static volatile uint32_t countryOverrideRx7ffA = 0;
 static volatile uint32_t countryOverrideRx7ffB = 0;
@@ -1167,13 +1169,15 @@ static bool countryOverrideSetModeWithBarrier(uint8_t mode, uint8_t mapMode = 0x
 // before CAN tasks. Keep NVS I/O outside the shared TX barrier; existing
 // settings remain authoritative until the brief, atomic final publication.
 // One NVS scalar commits both selectors. A failed write never publishes either.
-static bool countryOverrideApplySelection(uint8_t country, uint8_t map) {
+static bool countryOverrideApplySelection(uint8_t country, uint8_t map,
+                                             uint8_t autopilot = 0u) {
   if (!countryOverrideModeValidPure(country) || !mapRegionModeValidPure(map) ||
-      !canTxBarrierMutex) return false;
+      !autopilotConfigModeValidPure(autopilot) || !canTxBarrierMutex) return false;
   Preferences p;
   if (!p.begin("countrylab", false)) return false;
   const uint16_t packed = (uint16_t)country | ((uint16_t)map << 8);
-  const bool saved = P4_CAN_DIAG_NVS_WRITE(1, p.putUShort("selection", packed)) == sizeof(uint16_t);
+  bool saved = P4_CAN_DIAG_NVS_WRITE(1, p.putUShort("selection", packed)) == sizeof(uint16_t);
+  saved = P4_CAN_DIAG_NVS_WRITE(2, p.putUChar("apcfg", autopilot)) == sizeof(uint8_t) && saved;
   p.end();
   if (!saved) return false;
   if (xSemaphoreTake(canTxBarrierMutex, portMAX_DELAY) != pdTRUE) return false;
@@ -1181,6 +1185,7 @@ static bool countryOverrideApplySelection(uint8_t country, uint8_t map) {
     portENTER_CRITICAL(&countryOverrideMux);
     countryOverrideMode = country;
     countryOverrideMapMode = map;
+    autopilotConfigMode = autopilot;
     portEXIT_CRITICAL(&countryOverrideMux);
     __atomic_add_fetch(&countryOverrideCancelGeneration, 1u, __ATOMIC_ACQ_REL);
   }
@@ -3298,11 +3303,19 @@ static uint8_t countryOverrideMapModeSnapshot() {
   return mode;
 }
 
+static uint8_t autopilotConfigModeSnapshot() {
+  portENTER_CRITICAL(&countryOverrideMux);
+  const uint8_t mode = autopilotConfigMode;
+  portEXIT_CRITICAL(&countryOverrideMux);
+  return mode;
+}
+
 static bool countryOverrideGateOpen() {
     const uint8_t mode = countryOverrideModeSnapshot();
     const R79RuntimeStatus runtime = r79RuntimeStatusSnapshot((uint32_t)millis());
     return countryOverrideGateOpenPure(
-        mode != COUNTRY_OVERRIDE_STOCK_PURE || countryOverrideMapModeSnapshot() != MAP_REGION_STOCK_PURE
+        mode != COUNTRY_OVERRIDE_STOCK_PURE || countryOverrideMapModeSnapshot() != MAP_REGION_STOCK_PURE ||
+                autopilotConfigModeSnapshot() != AUTOPILOT_CFG_OFF_PURE
             ? COUNTRY_OVERRIDE_US_PURE : COUNTRY_OVERRIDE_STOCK_PURE,
         countryOverrideRouteAllowedPure(activeVehicleProfile, activeVehicleTopology, 0u, 0x7FFu),
         runtime.state == R79_TX_STATE_ACTIVE);
@@ -3409,7 +3422,12 @@ static void countryOverrideObserve7ffCanB(const twai_message_t &src, uint32_t tx
     countryOverrideRx7ffB++;
     portEXIT_CRITICAL(&countryOverrideMux);
     twai_message_t out = src;
-    if (!countryOverrideApply7ffPure(out.data, out.data_length_code, mode, countryOverrideMapModeSnapshot())) return;
+    const bool countryChanged = countryOverrideApply7ffPure(
+        out.data, out.data_length_code, mode, countryOverrideMapModeSnapshot());
+    // GTW_autopilot (mux 2) rides the same stock frame and the same single echo.
+    const bool autopilotChanged = countryOverrideApply7ffAutopilotPure(
+        out.data, out.data_length_code, autopilotConfigModeSnapshot());
+    if (!countryChanged && !autopilotChanged) return;
     if (!countryOverrideGateOpen()) {
         portENTER_CRITICAL(&countryOverrideMux);
         countryOverrideBlocked++;
@@ -5544,6 +5562,7 @@ static bool autoLaneChangeLabCfgLoadAndMigrate() {
 static void countryOverrideCfgLoad() {
   Preferences p;
   uint8_t mode = COUNTRY_OVERRIDE_STOCK_PURE, map = MAP_REGION_STOCK_PURE;
+  uint8_t autopilot = AUTOPILOT_CFG_OFF_PURE;
   if (p.begin("countrylab", true)) {
     if (p.isKey("selection")) {
       const uint16_t packed = p.getUShort("selection", 0u);
@@ -5557,11 +5576,14 @@ static void countryOverrideCfgLoad() {
       if (!countryOverrideModeValidPure(mode)) mode = COUNTRY_OVERRIDE_STOCK_PURE;
       map = mapRegionFromLegacyCountryPure(mode);
     }
+    autopilot = p.getUChar("apcfg", AUTOPILOT_CFG_OFF_PURE);
+    if (!autopilotConfigModeValidPure(autopilot)) autopilot = AUTOPILOT_CFG_OFF_PURE;
     p.end();
   }
   portENTER_CRITICAL(&countryOverrideMux);
   countryOverrideMode = mode;
   countryOverrideMapMode = map;
+  autopilotConfigMode = autopilot;
   portEXIT_CRITICAL(&countryOverrideMux);
 }
 

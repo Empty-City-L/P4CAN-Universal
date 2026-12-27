@@ -75,6 +75,35 @@ static inline bool countryOverrideApply238Pure(uint8_t *data, uint8_t len,
   return true;
 }
 
+// ---- GTW_carConfig 0x7FF mux 2 : GTW_autopilot (bits 42..44) --------------
+// 0 NONE, 1 HIGHWAY, 2 ENHANCED (=EAP), 3 SELF_DRIVING (=FSD), 4 BASIC.
+// "Do not touch" is a separate selector value, because 0 is a real DBC value.
+static constexpr uint8_t AUTOPILOT_CFG_OFF_PURE    = 0u;   // leave stock alone
+static constexpr uint8_t AUTOPILOT_CFG_HIGHWAY_PURE = 1u;
+static constexpr uint8_t AUTOPILOT_CFG_ENHANCED_PURE = 2u;
+static constexpr uint8_t AUTOPILOT_CFG_SELF_DRIVING_PURE = 3u;
+static constexpr uint8_t AUTOPILOT_CFG_BASIC_PURE  = 4u;
+
+static inline bool autopilotConfigModeValidPure(uint8_t v) { return v <= 4u; }
+static inline bool autopilotConfigWantedPure(uint8_t v) { return v >= 1u && v <= 4u; }
+
+static inline uint8_t autopilotConfigReadPure(const uint8_t *data, uint8_t len) {
+  if (data == nullptr || len != 8u) return 0xFFu;
+  return (uint8_t)((data[5] >> 2) & 0x07u);
+}
+
+// mux 2 only, and only when the value really differs. 0x7FF carries no counter
+// and no checksum (byte 0 is the multiplexer), so the field can be written in
+// place without repairing anything else.
+static inline bool countryOverrideApply7ffAutopilotPure(uint8_t *data, uint8_t len,
+                                                        uint8_t value) {
+  if (data == nullptr || len != 8u || !autopilotConfigWantedPure(value)) return false;
+  if (data[0] != 0x02u) return false;
+  if (autopilotConfigReadPure(data, len) == value) return false;
+  data[5] = (uint8_t)((data[5] & 0xE3u) | (uint8_t)((value & 0x07u) << 2));
+  return true;
+}
+
 static inline bool countryOverrideApply7ffPure(uint8_t *data, uint8_t len,
                                               uint8_t mode, uint8_t mapMode = 0xFFu) {
   // Default preserves historical pure callers; production always passes the

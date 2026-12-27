@@ -20,6 +20,7 @@
 #include <WebServer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
+#include "license_activation.h"
 
 #define P4BLE_INJ_MAX_ARGS 10
 
@@ -69,6 +70,23 @@ class P4BleWebServer : public WebServer {
   explicit P4BleWebServer(int port) : WebServer(port) {}
 
   using WebServer::send;
+  using WebServer::on;
+
+  // Central license gate: every route registered on `server` is wrapped once
+  // here, so no individual handler needs to know about activation. Reads (GET)
+  // always pass; mutating requests get 403 until the device is activated.
+  // The activation endpoints themselves are exempt (see p4LicenseShouldBlock).
+  void on(const Uri &uri, HTTPMethod method, THandlerFunction fn) {
+    const String path(uri);
+    WebServer::on(uri, method, [this, path, method, fn]() {
+      if (p4LicenseShouldBlock(path, method != HTTP_GET)) {
+        this->send(403, "application/json",
+                   "{\"ok\":false,\"error\":\"license-required\"}");
+        return;
+      }
+      fn();
+    });
+  }
 
   String arg(const String &name) const {
     if (p4BleInj.active) return p4BleInj.get(name);

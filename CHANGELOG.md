@@ -1,3 +1,57 @@
+# P4-CAN Universal v3.35.7 (GTW_autopilot config write-back) — 2026-11-21
+
+- New: `0x7FF GTW_carConfig` mux 2 `GTW_autopilot` (bits 42..44) can be written back so the
+  MCU renders the EAP/FSD feature set (ASS / summon settings / autopark rows). Values follow the
+  DBC: 0 NONE, 1 HIGHWAY, 2 ENHANCED (=EAP), 3 SELF_DRIVING (=FSD), 4 BASIC.
+- The field rides the existing single echo of 0x7FF: one replacement frame per stock frame, and
+  only when the value actually differs. 0x7FF has no counter and no checksum (byte 0 is the 8-bit
+  multiplexer), so no repair step is needed.
+- The selector is independent of the country/map presets: "off" means the frame is never touched,
+  and the country and map fields stay at stock unless they are selected too.
+- New API: `POST /api/country/update?autopilot=0..4` (independent of countryMode/mapMode);
+  `/api/country/stats` gained `autopilotMode`, `autopilotModeName`, `autopilotActive`.
+- Persisted in the existing `countrylab` namespace as `apcfg`; default 0 (off), so nothing is
+  transmitted until an operator selects a value.
+- Not implemented on purpose: `0x346 GTW_autopilotOverride` is ETH-only and is not used.
+
+# P4-CAN Universal v3.35.6 (Summon heartbeat, auto-summon, hold-to-move) — 2026-11-21
+
+- Summon heartbeat: `0x3F8` bits 2..3 `UI_summonHeartbeat` is now a real 2-bit rolling counter,
+  advanced on every TX tick. Before this the "keepalive" was only the repeated `0x3DC` goal frame,
+  so the DAS never saw the heartbeat it expects.
+- Auto summon: `0x3F8` bit 10 `UI_autoSummonEnable` (set-only - turning the switch off never
+  clears a bit the vehicle set itself).
+- Summon entry/exit shape: `0x3F8` bits 26..27 / 24..25 (STRAIGHT / TURN_RIGHT / TURN_LEFT, raw 3 =
+  SNA = leave the vehicle's value alone) and `0x3F8` bits 32..37 `UI_summonReverseDist` (0..62,
+  63 = SNA).
+- Smart summon type: `0x3F8` bits 58..59 (PIN_DROP / FIND_ME / SMART_AUTOPARK / SNA).
+- Hold-to-move remote (Smart Summon): `POST /api/park/summon?action=hold&dir=fwd|rev` and
+  `action=release`. While held the firmware keeps the request alive at >=10 Hz; a 700 ms dead-man
+  window then stops the request and sends a short `ABORT` burst, so releasing the button, losing the
+  phone, or backgrounding the app always stops the car. Preconditions are checked once when the hold
+  starts; the per-tick gate deliberately drops the "stationary" checks because the car must move.
+- `0x3F8` value table corrected: `UI_selfParkRequest` is 1 = SELF_PARK_FORWARD, 2 = SELF_PARK_REVERSE,
+  3 = ABORT, 4 = PRIME, 5 = PAUSE, 6 = RESUME, 7/8 = AUTO_SUMMON_FORWARD/REVERSE, 9 = AUTO_SUMMON_CANCEL,
+  10 = AUTO_SUMMON_PRIMED, 11 = SMART_SUMMON - NOT the `0x293` parking table. Both panels previously
+  showed the 0x293 labels for 0x3F8.
+- `0x293` command frames repaired: `UI_chassisControl` carries a 4-bit counter (bits 52..55) and an
+  8-bit additive checksum (bits 56..63), so every rewritten command now advances the counter and
+  recomputes the checksum, and a stock frame whose own checksum does not verify is never used as a base.
+- Host test grew to 75 checks (0x3F8 field patch, 0x3F8 request table, 0x293 counter/checksum repair)
+  and its checksum mirror was corrected from XOR to the additive model used by the firmware and by
+  opendbc `teslacan.tesla_checksum`.
+- Mini program v1.9.7: park panel gains the hold-to-move buttons (press and hold, release = stop),
+  heartbeat / auto-summon switches, entry/exit shape, reverse distance and smart-summon type, and the
+  corrected 0x3F8 request labels.
+
+# P4-CAN Universal v3.35.5 (Wi-Fi SSID fix) — 2026-11-21
+
+- Default AP SSID no longer ends in `0000`: `WiFi.softAPmacAddress()` returns zeros under ESP-Hosted
+  (the AP radio lives on the C6), so the default is now built from the P4's own eFuse base MAC via
+  `esp_read_mac(ESP_MAC_BASE)` with the hosted value as fallback, and a stored legacy `P4-CAN-0000`
+  is regenerated on load. This board now advertises `P4-CAN-B2B1`.
+- `web_api.h` includes `<esp_mac.h>`.
+
 # P4-CAN Universal v3.35.4 (Park & Summon control, radio self-heal) — 2026-11-21
 
 - Firmware version and two timestamps are now first class: `FW_VERSION` bumped per release,

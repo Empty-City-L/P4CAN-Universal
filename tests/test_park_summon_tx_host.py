@@ -47,11 +47,12 @@ def sign_extend(v, bits):
 
 
 def tesla_additive_checksum(can_id, data):
-    """Same model as tesla_can_fields_pure.h: id bytes XOR data[0..6] XOR 0x0F."""
-    s = (can_id & 0xFF) ^ ((can_id >> 8) & 0xFF)
+    """Same model as tesla_can_fields_pure.h and opendbc car/tesla/teslacan.py:
+    (id low byte) + (id high byte) + every data byte except the checksum byte."""
+    s = (can_id & 0xFF) + ((can_id >> 8) & 0xFF)
     for b in data[:7]:
-        s ^= b
-    return s ^ 0x0F
+        s += b
+    return s & 0xFF
 
 
 def orient_sanitize(deci_deg):
@@ -219,6 +220,124 @@ out = patch_mux0(mux0, True, False, False, True)
 check((out[5] >> 6) & 1 == 0, "bit46 untouched while FSD owns it")
 out = patch_mux0(mux0, True, False, False, False)
 check((out[5] >> 6) & 1 == 1, "bit46 written when FSD is off")
+
+# ---- 0x3F8 UI_driverAssistControl extras ---------------------------------
+ENUM_SNA = 3
+DIST_SNA = 63
+
+
+def apply_self_park(data, heartbeat_en, heartbeat, auto_summon,
+                    entry, exit_t, request, reverse_dist, smart_type):
+    """Mirror of parkSummonApplySelfParkPure (talas9 msgs 1016 bit positions)."""
+    if len(data) != 8:
+        return None
+    d = bytearray(data)
+    changed = False
+    if heartbeat_en:
+        for i in range(2):
+            set_bit(d, 2 + i, (heartbeat & 0x03) >> i & 1)
+        changed = True
+    if auto_summon and not ((d[1] >> 2) & 1):
+        set_bit(d, 10, True)
+        changed = True
+    if exit_t <= 2:
+        for i in range(2):
+            set_bit(d, 24 + i, (exit_t >> i) & 1)
+        changed = True
+    if entry <= 2:
+        for i in range(2):
+            set_bit(d, 26 + i, (entry >> i) & 1)
+        changed = True
+    if request != 0 and request <= 12:
+        for i in range(4):
+            set_bit(d, 28 + i, (request >> i) & 1)
+        changed = True
+    if reverse_dist <= 62:
+        for i in range(6):
+            set_bit(d, 32 + i, (reverse_dist >> i) & 1)
+        changed = True
+    if smart_type <= 2:
+        for i in range(2):
+            set_bit(d, 58 + i, (smart_type >> i) & 1)
+        changed = True
+    return bytes(d) if changed else None
+
+
+stock3f8 = bytes(8)
+# everything at SNA: nothing is written, so the vehicle's own values survive
+check(apply_self_park(stock3f8, False, 0, False, ENUM_SNA, ENUM_SNA, 0, DIST_SNA, ENUM_SNA) is None,
+      "0x3F8 untouched when every extra is SNA")
+
+# heartbeat is a 2-bit rolling counter at bits 2..3
+for hb in (0, 1, 2, 3):
+    out = apply_self_park(stock3f8, True, hb, False, ENUM_SNA, ENUM_SNA, 0, DIST_SNA, ENUM_SNA)
+    check(read_bits(out, 2, 2) == hb, "heartbeat %d encodes" % hb)
+check(read_bits(apply_self_park(stock3f8, True, 3, False, ENUM_SNA, ENUM_SNA, 0, DIST_SNA, ENUM_SNA), 2, 2) == 3,
+      "heartbeat wraps at 3 (2-bit field)")
+
+# autoSummon is set-only: it never clears a bit the vehicle set
+out = apply_self_park(stock3f8, False, 0, True, ENUM_SNA, ENUM_SNA, 0, DIST_SNA, ENUM_SNA)
+check(read_bits(out, 10, 1) == 1, "autoSummonEnable sets bit10")
+already = bytearray(8); set_bit(already, 10, True)
+out = apply_self_park(bytes(already), False, 0, False, ENUM_SNA, ENUM_SNA, 0, DIST_SNA, ENUM_SNA)
+check(out is None, "autoSummon off never clears bit10")
+
+# entry / exit type, reverse distance, smart summon type
+out = apply_self_park(stock3f8, False, 0, False, 2, 1, 0, 12, 1)
+check(read_bits(out, 26, 2) == 2, "entryType left turn encodes")
+check(read_bits(out, 24, 2) == 1, "exitType right turn encodes")
+check(read_bits(out, 32, 6) == 12, "reverseDist 12 encodes")
+check(read_bits(out, 58, 2) == 1, "smartSummonType FIND_ME encodes")
+check(apply_self_park(stock3f8, False, 0, False, 4, ENUM_SNA, 0, DIST_SNA, ENUM_SNA) is None,
+      "entryType 4 is out of range and writes nothing")
+
+# 0x3F8 self-park request table: 1 forward / 2 reverse / 3 abort / 11 smart summon
+for req, name in ((1, "SELF_PARK_FORWARD"), (2, "SELF_PARK_REVERSE"),
+                  (3, "ABORT"), (11, "SMART_SUMMON")):
+    out = apply_self_park(stock3f8, False, 0, False, ENUM_SNA, ENUM_SNA, req, DIST_SNA, ENUM_SNA)
+    check(read_bits(out, 28, 4) == req, "0x3F8 request %s encodes" % name)
+check(apply_self_park(stock3f8, False, 0, False, ENUM_SNA, ENUM_SNA, 13, DIST_SNA, ENUM_SNA) is None,
+      "0x3F8 request 13 rejected")
+
+# non-target bits survive
+seed3f8 = bytes([0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88])
+out = apply_self_park(seed3f8, True, 2, False, ENUM_SNA, ENUM_SNA, 0, DIST_SNA, ENUM_SNA)
+check(out[0] == ((seed3f8[0] & 0xF3) | ((2 & 0x03) << 2)),
+      "heartbeat write only touches bits 2..3 (byte %02X)" % out[0])
+check(out[7] == seed3f8[7], "0x3F8 has no checksum: byte 7 untouched")
+
+# ---- 0x293 command frame: counter + checksum must be repaired -------------
+def send_request_293(stock, request):
+    """Mirror of parkSummonSendRequest293."""
+    if len(stock) != 8:
+        return None
+    if stock[7] != tesla_additive_checksum(0x293, stock):
+        return None                    # refuse a stock frame with a bad checksum
+    d = bytearray(stock)
+    for i in range(4):
+        set_bit(d, 28 + i, (request >> i) & 1)
+    counter = ((d[6] >> 4) + 1) & 0x0F
+    d[6] = (d[6] & 0x0F) | (counter << 4)
+    d[7] = tesla_additive_checksum(0x293, d)
+    return bytes(d)
+
+
+stock293 = bytearray(8)
+stock293[6] = 0x50                            # counter nibble = 5
+stock293[7] = tesla_additive_checksum(0x293, stock293)
+cmd = send_request_293(bytes(stock293), 12)    # BEGIN_PARKING
+check(cmd is not None, "0x293 accepted a valid stock frame")
+check(read_bits(cmd, 28, 4) == 12, "0x293 autoParkRequest encodes")
+check(((cmd[6] >> 4) & 0xF) == 6, "0x293 counter advances 5 -> 6")
+check(cmd[7] == tesla_additive_checksum(0x293, cmd), "0x293 checksum recomputed after patch")
+check(cmd[6] & 0x0F == stock293[6] & 0x0F, "0x293 low nibble (UI_selfParkTune) untouched")
+bad293 = bytearray(stock293); bad293[7] = (bad293[7] + 1) & 0xFF
+check(send_request_293(bytes(bad293), 12) is None, "0x293 rejects a stock frame with a bad checksum")
+
+# the additive model itself must match opendbc's teslacan.tesla_checksum
+check(tesla_additive_checksum(0x293, bytes([1, 2, 3, 4, 5, 6, 7, 0])) ==
+      ((0x93 + 0x02 + 1 + 2 + 3 + 4 + 5 + 6 + 7) & 0xFF),
+      "checksum model is additive like opendbc")
 
 if fails:
     print("park_summon_tx: %d FAILURES" % len(fails))

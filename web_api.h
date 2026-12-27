@@ -3,6 +3,7 @@
 #include "can_error_diag_macros.h"
 #include <stdarg.h>
 #include <new>
+#include <esp_mac.h>
 #include "text_format_arduino.h"
 
 // WEB API / OTA / DASHBOARD SERVICE
@@ -2186,7 +2187,18 @@ static String wifiApActivePassword;
 
 static void wifiApBuildDefaultSsid(String &ssid) {
   uint8_t mac[6] = {0};
-  WiFi.softAPmacAddress(mac);
+  bool haveMac = false;
+  // Under ESP-Hosted the softAP radio lives on the C6 co-processor, and
+  // WiFi.softAPmacAddress() returns zeros before softAP() starts, which made
+  // the default SSID read "P4-CAN-0000". Prefer the P4's own base MAC (eFuse,
+  // always available at boot) so every device gets a stable unique suffix.
+  if (esp_read_mac(mac, ESP_MAC_BASE) == ESP_OK) {
+    haveMac = (mac[0] | mac[1] | mac[2] | mac[3] | mac[4] | mac[5]) != 0u;
+  }
+  if (!haveMac) {
+    WiFi.softAPmacAddress(mac);
+    haveMac = (mac[0] | mac[1] | mac[2] | mac[3] | mac[4] | mac[5]) != 0u;
+  }
   char buf[24];
   snprintf(buf, sizeof(buf), "P4-CAN-%02X%02X", mac[4], mac[5]);
   ssid = buf;
@@ -2228,6 +2240,11 @@ static void wifiApLoadConfig(String &ssid, String &password) {
     if (wifiApConfigValid(storedSsid, storedPass, &ignored)) {
       ssid = storedSsid;
       password = storedPass;
+      // A legacy auto-generated "P4-CAN-0000" (zero MAC under ESP-Hosted) is
+      // not a user choice: regenerate from the real per-device base MAC.
+      if (storedSsid == "P4-CAN-0000") {
+        wifiApBuildDefaultSsid(ssid);
+      }
     }
   }
 }
@@ -4155,8 +4172,21 @@ static String parkSummonStatusJson() {
   jw.u32("udsTxFail", st.udsTxFail);
   jw.u32("autoParkRequest", cfg.autoParkRequest);
   jw.u32("selfParkRequest", cfg.selfParkRequest);
+  jw.boolean("autoSummon", cfg.autoSummon);
+  jw.boolean("heartbeatEn", cfg.heartbeatEn);
+  jw.u32("summonEntryType", cfg.entryType);
+  jw.u32("summonExitType", cfg.exitType);
+  jw.u32("summonReverseDist", cfg.reverseDist);
+  jw.u32("smartSummonType", cfg.smartSummonType);
+  jw.u32("holdDir", parkSummonHoldDirSnapshot());
+  jw.boolean("holdActive", parkSummonHoldActiveSnapshot());
   jw.u32("parkReqTxOk", st.parkReqTxOk);
   jw.u32("parkReqTxFail", st.parkReqTxFail);
+  jw.u32("selfParkTxOk", st.selfParkTxOk);
+  jw.u32("selfParkTxFail", st.selfParkTxFail);
+  jw.u32("abortTxOk", st.abortTxOk);
+  jw.u32("holdExpired", st.holdExpired);
+  jw.u32("holdBlocked", st.holdBlocked);
   jw.u32("patch238Rejected", st.patch238Rejected);
   jw.u32("selfParkState", rx.selfParkState);
   jw.u32("selfParkAgeMs", rx.selfParkFrames ? (uint32_t)(now - rx.selfParkLastMs) : 999999UL);
@@ -4346,6 +4376,54 @@ static void httpParkControlUpdate() {
     }
     cfg.selfParkRequest = (uint8_t)req;
   }
+  // ---- 0x3F8 UI_driverAssistControl extras -------------------------------
+  if (server.hasArg("autoSummon")) {
+    if (!httpBoolArg("autoSummon", v)) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid autoSummon\"}");
+      return;
+    }
+    cfg.autoSummon = v;
+  }
+  if (server.hasArg("heartbeat")) {
+    if (!httpBoolArg("heartbeat", v)) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid heartbeat\"}");
+      return;
+    }
+    cfg.heartbeatEn = v;
+  }
+  if (server.hasArg("entryType")) {
+    const long t = server.arg("entryType").toInt();
+    if (t < 0 || t > 3) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"entryType must be 0..3 (3=SNA)\"}");
+      return;
+    }
+    cfg.entryType = (uint8_t)t;
+  }
+  if (server.hasArg("exitType")) {
+    const long t = server.arg("exitType").toInt();
+    if (t < 0 || t > 3) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"exitType must be 0..3 (3=SNA)\"}");
+      return;
+    }
+    cfg.exitType = (uint8_t)t;
+  }
+  if (server.hasArg("reverseDist")) {
+    const long d = server.arg("reverseDist").toInt();
+    if (d < 0 || d > 63) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"reverseDist must be 0..63 (63=SNA)\"}");
+      return;
+    }
+    cfg.reverseDist = (uint8_t)d;
+  }
+  if (server.hasArg("smartSummonType")) {
+    const long s = server.arg("smartSummonType").toInt();
+    if (s < 0 || s > 3) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"smartSummonType must be 0..3 (3=SNA)\"}");
+      return;
+    }
+    cfg.smartSummonType = (uint8_t)s;
+  }
+
   int32_t e6 = 0;
   if (server.hasArg("lat")) {
     if (!parkSummonParseDegrees("lat", -P4PS_LAT_LIMIT_E6, P4PS_LAT_LIMIT_E6, e6)) {
@@ -4392,12 +4470,54 @@ static void httpParkSummonAction() {
   parkSummonSnapshot(cfg, st);
 
   if (action == "stop") {
+    parkSummonHoldStop();
     parkSummonStopGoal();
     server.send(200, "application/json", parkSummonStatusJson());
     return;
   }
+  // Smart Summon remote: the app holds a direction button and re-sends "hold"
+  // well inside the 700 ms dead-man window; "release" stops and queues an ABORT.
+  if (action == "release") {
+    parkSummonHoldStop();
+    server.send(200, "application/json", parkSummonStatusJson());
+    return;
+  }
+  if (action == "hold") {
+    const String dirArg = server.hasArg("dir") ? server.arg("dir") : String();
+    uint8_t dir = 0;
+    if (dirArg == "fwd" || dirArg == "forward" || dirArg == "1") dir = 1u;
+    else if (dirArg == "rev" || dirArg == "reverse" || dirArg == "2") dir = 2u;
+    if (dir == 0u) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"dir must be fwd|rev\"}");
+      return;
+    }
+    if (!cfg.enabled) {
+      server.send(409, "application/json", "{\"ok\":false,\"error\":\"master arm disabled\"}");
+      return;
+    }
+    // Preconditions are checked once, when the hold starts - during the hold the
+    // car is expected to move, so the stationary gate would abort it.
+    if (parkSummonHoldDirSnapshot() == 0u) {
+      const uint8_t startGate = parkSummonArmGate((uint32_t)millis());
+      if (startGate != P4PS_GATE_OK) {
+        String err = "{\"ok\":false,\"error\":\"precondition failed\",\"gate\":\"";
+        err += parkSummonGateName(startGate);
+        err += "\",\"gateCode\":";
+        err += String((unsigned)startGate);
+        err += "}";
+        server.send(409, "application/json", err);
+        return;
+      }
+    }
+    if (!parkSummonHoldStart(dir, (uint32_t)millis())) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"hold rejected\"}");
+      return;
+    }
+    server.send(200, "application/json", parkSummonStatusJson());
+    return;
+  }
   if (action != "start" && action != "arm" && action != "keepalive") {
-    server.send(400, "application/json", "{\"ok\":false,\"error\":\"action must be start|arm|keepalive|stop\"}");
+    server.send(400, "application/json", "{\"ok\":false,\"error\":\"action must be start|arm|keepalive|stop|hold|release\"}");
     return;
   }
   if (!cfg.enabled) {
@@ -6155,6 +6275,7 @@ static String countryOverrideStatsToJson() {
   portENTER_CRITICAL(&countryOverrideMux);
   mode = countryOverrideMode;
   mapMode = countryOverrideMapMode;
+  const uint8_t apMode = autopilotConfigMode;
   rx238 = countryOverrideRx238;
   rx7ffA = countryOverrideRx7ffA;
   rx7ffB = countryOverrideRx7ffB;
@@ -6194,6 +6315,12 @@ static String countryOverrideStatsToJson() {
   jw.string("modeName", mode == 1u ? "US" : mode == 2u ? "KOREA" : mode == 3u ? "NEW ZEALAND" : "STOCK");
   jw.i32("mapMode", (int32_t)mapMode);
   jw.string("mapModeName", mapMode == 1u ? "US" : mapMode == 2u ? "KOREA" : "STOCK");
+  // 0x7FF mux 2 GTW_autopilot: 0 off, 1 HIGHWAY, 2 ENHANCED, 3 SELF_DRIVING, 4 BASIC
+  jw.i32("autopilotMode", (int32_t)apMode);
+  jw.string("autopilotModeName",
+      apMode == 1u ? "HIGHWAY" : apMode == 2u ? "ENHANCED" :
+      apMode == 3u ? "SELF_DRIVING" : apMode == 4u ? "BASIC" : "OFF(stock)");
+  jw.boolean("autopilotActive", gate && apMode != 0u);
   jw.boolean("gateAllowed", gate);
   jw.boolean("countryActive", gate && mode != 0u);
   jw.boolean("mapActive", gate && mapMode != 0u);
@@ -6234,10 +6361,12 @@ static void httpCountryOverrideUpdate() {
   }
   const bool hasCountry = server.hasArg("countryMode"), hasLegacy = server.hasArg("mode");
   const bool hasMap = server.hasArg("mapMode");
-  if ((!hasCountry && !hasLegacy && !hasMap) || (hasCountry && hasLegacy)) {
-    server.send(400, "application/json", "{\"ok\":false,\"error\":\"countryMode or mapMode required\"}"); return;
+  const bool hasAutopilot = server.hasArg("autopilot");
+  if ((!hasCountry && !hasLegacy && !hasMap && !hasAutopilot) || (hasCountry && hasLegacy)) {
+    server.send(400, "application/json", "{\"ok\":false,\"error\":\"countryMode, mapMode or autopilot required\"}"); return;
   }
   uint8_t country = countryOverrideModeSnapshot(), map = countryOverrideMapModeSnapshot();
+  uint8_t autopilot = autopilotConfigModeSnapshot();
   if (hasCountry || hasLegacy) {
     const String arg = server.arg(hasCountry ? "countryMode" : "mode");
     if (arg != "0" && arg != "1" && arg != "2" && arg != "3") {
@@ -6252,7 +6381,15 @@ static void httpCountryOverrideUpdate() {
     }
     map = (uint8_t)arg.toInt();
   }
-  if (!countryOverrideApplySelection(country, map)) {
+  if (hasAutopilot) {
+    const long v = server.arg("autopilot").toInt();
+    if (v < 0 || v > 4) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"autopilot must be 0..4 (0=off,1=HIGHWAY,2=ENHANCED,3=SELF_DRIVING,4=BASIC)\"}");
+      return;
+    }
+    autopilot = (uint8_t)v;
+  }
+  if (!countryOverrideApplySelection(country, map, autopilot)) {
     server.send(503, "application/json", "{\"ok\":false,\"error\":\"settings save failed\"}"); return;
   }
   server.send(200, "application/json", countryOverrideStatsToJson());
@@ -7191,6 +7328,31 @@ static void httpResetRuntimeStats() {
   server.send(200, "application/json", "{\"ok\":true,\"action\":\"runtime-stats-reset\"}");
 }
 
+// ---- License / activation ------------------------------------------------
+static void httpLicenseStatus() {
+  server.send(200, "application/json", p4LicenseStatusJson());
+}
+
+static void httpLicenseActivate() {
+  if (!server.hasArg("code")) {
+    server.send(400, "application/json",
+                "{\"ok\":false,\"error\":\"missing-code\"}");
+    return;
+  }
+  String err;
+  if (!p4LicenseActivate(server.arg("code"), err)) {
+    server.send(400, "application/json",
+                String("{\"ok\":false,\"error\":\"") + err + "\"}");
+    return;
+  }
+  server.send(200, "application/json", p4LicenseStatusJson());
+}
+
+static void httpLicenseDeactivate() {
+  (void)p4LicenseDeactivate();
+  server.send(200, "application/json", p4LicenseStatusJson());
+}
+
 static void webTask(void *arg) {
   P4CAN_SERIAL_PRINTLN("WiFi: Starting AP...");
   while (!p4NetworkAllowsBle()) {
@@ -7320,6 +7482,9 @@ static void webTask(void *arg) {
     server.on("/api/park/control", HTTP_POST, httpParkControlUpdate);
     server.on("/api/park/summon", HTTP_POST, httpParkSummonAction);
     server.on("/api/park/uds", HTTP_POST, httpParkUds);
+    server.on("/api/license/status", HTTP_GET, httpLicenseStatus);
+    server.on("/api/license/activate", HTTP_POST, httpLicenseActivate);
+    server.on("/api/license/deactivate", HTTP_POST, httpLicenseDeactivate);
     server.on("/api/system/stats", HTTP_GET, httpSystemStats);
     server.on("/api/system/boot-capture.csv", HTTP_GET, httpBootCaptureCsv);
     server.on("/api/system/can-errors.json", HTTP_GET, httpCanErrorsJson);

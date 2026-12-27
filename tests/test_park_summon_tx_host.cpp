@@ -4,9 +4,10 @@
 #include <stdio.h>
 static void setBit(uint8_t*d,int b,bool v){if(v)d[b/8]|=(uint8_t)(1u<<(b%8));else d[b/8]&=(uint8_t)~(1u<<(b%8));}
 static uint8_t teslaAdditiveChecksumPure(uint16_t canId,const uint8_t*d){
-  uint8_t sum=(uint8_t)(canId&0xFF)^(uint8_t)(canId>>8);
-  for(int i=0;i<7;i++) sum^=d[i];
-  return (uint8_t)(sum^0x0F);
+  // Additive, same as tesla_can_fields_pure.h and opendbc teslacan.tesla_checksum.
+  uint16_t sum=(uint16_t)(canId&0xFF)+(uint16_t)(canId>>8);
+  for(int i=0;i<7;i++) sum=(uint16_t)(sum+d[i]);
+  return (uint8_t)sum;
 }
 static constexpr uint8_t  P4PS_RATE_MIN_HZ=1;
 static constexpr uint8_t  P4PS_RATE_MAX_HZ=20;

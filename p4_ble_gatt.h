@@ -39,6 +39,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include <freertos/task.h>
+#include "license_activation.h"
 
 // 128-bit UUIDs: base 50633420-xxxx-4c41-9f2e-503443414e00 ("P4CAN")
 #define P4BLE_SERVICE_UUID  "50633420-0001-4c41-9f2e-503443414e00"
@@ -211,6 +212,9 @@ static const P4BleRoute P4BLE_ROUTES[] = {
   { "wifi/apply", P4BLE_METHOD_POST, httpWifiApply },
   { "profile/status", P4BLE_METHOD_GET, httpProfileStatus },
   { "profile/select", P4BLE_METHOD_POST, httpProfileSelect },
+  { "license/status", P4BLE_METHOD_GET, httpLicenseStatus },
+  { "license/activate", P4BLE_METHOD_POST, httpLicenseActivate },
+  { "license/deactivate", P4BLE_METHOD_POST, httpLicenseDeactivate },
   { "system/stats", P4BLE_METHOD_GET, httpSystemStats },
   { "system/reboot", P4BLE_METHOD_POST, httpRebootP4Can },
   { "system/reset-stats", P4BLE_METHOD_POST, httpResetRuntimeStats },
@@ -359,6 +363,14 @@ static bool p4bleInvokeHandlerRaw(const String &rawPath, uint8_t method,
   }
   if (hit == nullptr) {
     return false;
+  }
+
+  // License gate: same policy as the web route wrapper. Activation endpoints
+  // and reads are exempt, so a locked device can still be inspected/upgraded.
+  if (p4LicenseShouldBlock(String("/api/") + path, method == P4BLE_METHOD_POST)) {
+    codeOut = 403;
+    bodyOut = "{\"ok\":false,\"error\":\"license-required\"}";
+    return true;
   }
 
   if (p4BleBridgeMutex == nullptr) p4BleBridgeMutex = xSemaphoreCreateMutex();
@@ -536,6 +548,12 @@ static String p4bleHandleCommand(const String &line) {
   key.toUpperCase();
   arg.trim();
   const bool on = (arg == "1" || arg.equalsIgnoreCase("ON") || arg.equalsIgnoreCase("TRUE"));
+
+  // Shorthand toggles mutate device state, so they obey the license gate too.
+  if ((key == "NAG" || key == "PREHEAT" || key == "TLSSC") &&
+      p4LicenseShouldBlock(String("/api/mutation"), true)) {
+    return "403 license-required";
+  }
 
   if (key == "NAG") {
     NagConfig nc;

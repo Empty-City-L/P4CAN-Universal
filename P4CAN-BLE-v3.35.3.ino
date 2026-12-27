@@ -79,7 +79,7 @@
 #include "text_format_arduino.h"
 #include "json_writer_arduino.h"
 
-#define FW_VERSION "v3.35.4"
+#define FW_VERSION "v3.35.7"
 // Compile-time stamp: shown on the dashboard and in the mini program so a
 // flashed device can be identified against the build it came from.
 #define FW_BUILD_TIME __DATE__ " " __TIME__
@@ -91,6 +91,9 @@
 #endif
 
 #include "continuous_ap_fsm_pure.h"
+// License/activation must precede the BLE-aware WebServer subclass so the
+// centralized route gate can see p4LicenseShouldBlock().
+#include "license_activation.h"
 // Must precede core_state so `server` is typed as the BLE-aware subclass.
 #include "p4_ble_web_bridge.h"
 #include "p4can_core_state.h"
@@ -256,6 +259,7 @@ void setup() {
 
   (void)p4CanGpioLoadAtBoot();
   parkSummonEnsureLoaded();   // NVS-backed park/summon settings
+  (void)p4LicenseInit();      // license/activation state (NVS-backed)
 
   canTxBarrierMutex = xSemaphoreCreateMutex();
   if (!canTxBarrierMutex) {
